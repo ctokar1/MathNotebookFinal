@@ -1,0 +1,287 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated teacher profile isolated to owner access.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "role": {
+          "type": "string",
+          "enum": ["teacher"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "role", "createdAt", "updatedAt"]
+    },
+    "SharedDeck": {
+      "title": "SharedDeck",
+      "description": "Master presentation metadata published to the shared teacher department library.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "gradeLevel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "slideCount": {
+          "type": "integer"
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["shared"]
+        },
+        "tags": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "title", "subject", "gradeLevel", "slideCount", "authorUid", "authorName", "visibility", "tags", "createdAt", "updatedAt"]
+    },
+    "PersonalDeck": {
+      "title": "PersonalDeck",
+      "description": "Teacher's personal presentation copy containing their own annotations and edits.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "gradeLevel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "slideCount": {
+          "type": "integer"
+        },
+        "sourceSharedDeckId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "sourceAuthorName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "tags": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerUid", "title", "subject", "gradeLevel", "slideCount", "tags", "createdAt", "updatedAt"]
+    },
+    "DeckSlide": {
+      "title": "DeckSlide",
+      "description": "Individual slide document containing background settings, vector strokes, math widgets, and interactive elements.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "order": {
+          "type": "integer"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "backgroundType": {
+          "type": "string",
+          "enum": ["blank", "grid", "coordinate", "isometric", "polar", "lined", "image", "pdf"]
+        },
+        "backgroundColor": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32
+        },
+        "backgroundAsset": {
+          "type": "string",
+          "maxLength": 550000
+        },
+        "canvasHeight": {
+          "type": "integer"
+        },
+        "strokes": {
+          "type": "array"
+        },
+        "elements": {
+          "type": "array"
+        },
+        "curtain": {
+          "type": "object"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "order", "title", "backgroundType", "backgroundColor", "strokes", "elements", "updatedAt"]
+    },
+    "CloudLink": {
+      "title": "CloudLink",
+      "description": "Shareable read-only board snapshot link for post-class distribution.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "gradeLevel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "slideCount": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "authorUid", "authorName", "title", "subject", "gradeLevel", "slideCount", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private teacher profile documents isolated by UID."
+    },
+    "/shared_decks/{deckId}": {
+      "schema": { "$ref": "#/entities/SharedDeck" },
+      "description": "Department-wide shared math presentations readable by all verified teachers."
+    },
+    "/shared_decks/{deckId}/slides/{slideId}": {
+      "schema": { "$ref": "#/entities/DeckSlide" },
+      "description": "Slide documents belonging to a shared presentation."
+    },
+    "/personal_decks/{deckId}": {
+      "schema": { "$ref": "#/entities/PersonalDeck" },
+      "description": "Teacher-owned personal presentations and annotated classroom forks."
+    },
+    "/personal_decks/{deckId}/slides/{slideId}": {
+      "schema": { "$ref": "#/entities/DeckSlide" },
+      "description": "Slide documents belonging to a teacher's personal presentation."
+    },
+    "/cloud_links/{linkId}": {
+      "schema": { "$ref": "#/entities/CloudLink" },
+      "description": "Immutable post-class shareable snapshot links accessible by unguessable link ID."
+    },
+    "/cloud_links/{linkId}/slides/{slideId}": {
+      "schema": { "$ref": "#/entities/DeckSlide" },
+      "description": "Slide snapshots belonging to a shareable cloud link."
+    }
+  }
+}

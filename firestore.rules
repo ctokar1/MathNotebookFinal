@@ -1,0 +1,285 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidTagList(tags) {
+      return tags is list &&
+        tags.size() <= 8 &&
+        (tags.size() == 0 || (tags[0] is string && tags[0].size() >= 1 && tags[0].size() <= 40));
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'role', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.uid == request.auth.uid &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500)) &&
+        data.role == 'teacher' &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSharedDeck(data) {
+      return data.keys().hasAll(['id', 'title', 'subject', 'gradeLevel', 'slideCount', 'authorUid', 'authorName', 'visibility', 'tags', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'title', 'subject', 'gradeLevel', 'slideCount', 'authorUid', 'authorName', 'visibility', 'tags', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 64 &&
+        data.gradeLevel is string && data.gradeLevel.size() >= 1 && data.gradeLevel.size() <= 64 &&
+        data.slideCount is int && data.slideCount >= 1 && data.slideCount <= 200 &&
+        isValidId(data.authorUid) &&
+        data.authorUid == request.auth.uid &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120 &&
+        data.visibility == 'shared' &&
+        isValidTagList(data.tags) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPersonalDeck(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'title', 'subject', 'gradeLevel', 'slideCount', 'tags', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'ownerUid', 'title', 'subject', 'gradeLevel', 'slideCount', 'sourceSharedDeckId', 'sourceAuthorName', 'tags', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.ownerUid) &&
+        data.ownerUid == request.auth.uid &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 64 &&
+        data.gradeLevel is string && data.gradeLevel.size() >= 1 && data.gradeLevel.size() <= 64 &&
+        data.slideCount is int && data.slideCount >= 1 && data.slideCount <= 200 &&
+        (!('sourceSharedDeckId' in data) || (data.sourceSharedDeckId is string && data.sourceSharedDeckId.size() <= 128)) &&
+        (!('sourceAuthorName' in data) || (data.sourceAuthorName is string && data.sourceAuthorName.size() <= 120)) &&
+        isValidTagList(data.tags) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDeckSlide(data) {
+      return data.keys().hasAll(['id', 'order', 'title', 'backgroundType', 'backgroundColor', 'strokes', 'elements', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'order', 'title', 'backgroundType', 'backgroundColor', 'backgroundAsset', 'canvasHeight', 'strokes', 'elements', 'curtain', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.order is int && data.order >= 0 && data.order <= 200 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.backgroundType in ['blank', 'grid', 'coordinate', 'isometric', 'polar', 'lined', 'image', 'pdf'] &&
+        data.backgroundColor is string && data.backgroundColor.size() >= 4 && data.backgroundColor.size() <= 32 &&
+        (!('backgroundAsset' in data) || (data.backgroundAsset is string && data.backgroundAsset.size() <= 550000)) &&
+        (!('canvasHeight' in data) || (data.canvasHeight is int && data.canvasHeight >= 720 && data.canvasHeight <= 5000)) &&
+        data.strokes is list && data.strokes.size() <= 500 && (data.strokes.size() == 0 || data.strokes[0] is map) &&
+        data.elements is list && data.elements.size() <= 150 && (data.elements.size() == 0 || data.elements[0] is map) &&
+        (!('curtain' in data) || data.curtain is map) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCloudLink(data) {
+      return data.keys().hasAll(['id', 'authorUid', 'authorName', 'title', 'subject', 'gradeLevel', 'slideCount', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'authorUid', 'authorName', 'title', 'subject', 'gradeLevel', 'slideCount', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.id.size() >= 16 &&
+        isValidId(data.authorUid) &&
+        data.authorUid == request.auth.uid &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 64 &&
+        data.gradeLevel is string && data.gradeLevel.size() >= 1 && data.gradeLevel.size() <= 64 &&
+        data.slideCount is int && data.slideCount >= 1 && data.slideCount <= 200 &&
+        data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Private Teacher Profiles (PII Isolated)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().role == existing().role &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // 2. Shared Department Presentation Library
+    match /shared_decks/{deckId} {
+      allow get: if isVerifiedUser() && isValidId(deckId);
+      allow list: if isVerifiedUser() && resource.data.visibility == 'shared';
+      allow create: if isVerifiedUser() &&
+        isValidId(deckId) &&
+        isValidSharedDeck(incoming()) &&
+        incoming().id == deckId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(deckId) &&
+        isValidSharedDeck(incoming()) &&
+        existing().authorUid == request.auth.uid &&
+        incoming().id == existing().id &&
+        incoming().authorUid == existing().authorUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subject', 'gradeLevel', 'slideCount', 'authorName', 'tags', 'updatedAt']);
+      allow delete: if isVerifiedUser() &&
+        isValidId(deckId) &&
+        existing().authorUid == request.auth.uid;
+
+      match /slides/{slideId} {
+        allow get: if isVerifiedUser() &&
+          isValidId(deckId) &&
+          isValidId(slideId) &&
+          get(/databases/$(database)/documents/shared_decks/$(deckId)).data.visibility == 'shared';
+        allow list: if isVerifiedUser() &&
+          get(/databases/$(database)/documents/shared_decks/$(deckId)).data.visibility == 'shared';
+        allow create: if isVerifiedUser() &&
+          isValidId(deckId) &&
+          isValidId(slideId) &&
+          isValidDeckSlide(incoming()) &&
+          incoming().id == slideId &&
+          incoming().updatedAt == request.time &&
+          get(/databases/$(database)/documents/shared_decks/$(deckId)).data.authorUid == request.auth.uid;
+        allow update: if isVerifiedUser() &&
+          isValidId(deckId) &&
+          isValidId(slideId) &&
+          isValidDeckSlide(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['order', 'title', 'backgroundType', 'backgroundColor', 'backgroundAsset', 'canvasHeight', 'strokes', 'elements', 'curtain', 'updatedAt']) &&
+          get(/databases/$(database)/documents/shared_decks/$(deckId)).data.authorUid == request.auth.uid;
+        allow delete: if isVerifiedUser() &&
+          isValidId(deckId) &&
+          isValidId(slideId) &&
+          get(/databases/$(database)/documents/shared_decks/$(deckId)).data.authorUid == request.auth.uid;
+      }
+    }
+
+    // 3. Personal Teacher Library (Private Copies & Classroom Edits)
+    match /personal_decks/{deckId} {
+      allow get: if isVerifiedUser() && isValidId(deckId) && existing().ownerUid == request.auth.uid;
+      allow list: if isVerifiedUser() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isVerifiedUser() &&
+        isValidId(deckId) &&
+        isValidPersonalDeck(incoming()) &&
+        incoming().id == deckId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(deckId) &&
+        isValidPersonalDeck(incoming()) &&
+        existing().ownerUid == request.auth.uid &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subject', 'gradeLevel', 'slideCount', 'tags', 'updatedAt']);
+      allow delete: if isVerifiedUser() &&
+        isValidId(deckId) &&
+        existing().ownerUid == request.auth.uid;
+
+      match /slides/{slideId} {
+        allow get: if isVerifiedUser() &&
+          isValidId(deckId) &&
+          isValidId(slideId) &&
+          get(/databases/$(database)/documents/personal_decks/$(deckId)).data.ownerUid == request.auth.uid;
+        allow list: if isVerifiedUser() &&
+          get(/databases/$(database)/documents/personal_decks/$(deckId)).data.ownerUid == request.auth.uid;
+        allow create: if isVerifiedUser() &&
+          isValidId(deckId) &&
+          isValidId(slideId) &&
+          isValidDeckSlide(incoming()) &&
+          incoming().id == slideId &&
+          incoming().updatedAt == request.time &&
+          get(/databases/$(database)/documents/personal_decks/$(deckId)).data.ownerUid == request.auth.uid;
+        allow update: if isVerifiedUser() &&
+          isValidId(deckId) &&
+          isValidId(slideId) &&
+          isValidDeckSlide(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['order', 'title', 'backgroundType', 'backgroundColor', 'backgroundAsset', 'canvasHeight', 'strokes', 'elements', 'curtain', 'updatedAt']) &&
+          get(/databases/$(database)/documents/personal_decks/$(deckId)).data.ownerUid == request.auth.uid;
+        allow delete: if isVerifiedUser() &&
+          isValidId(deckId) &&
+          isValidId(slideId) &&
+          get(/databases/$(database)/documents/personal_decks/$(deckId)).data.ownerUid == request.auth.uid;
+      }
+    }
+
+    // 4. Shareable Cloud Links (Post-Class Snapshot Links)
+    match /cloud_links/{linkId} {
+      allow get: if isValidId(linkId) && linkId.size() >= 16;
+      allow list: if isVerifiedUser() && resource.data.authorUid == request.auth.uid;
+      allow create: if isVerifiedUser() &&
+        isValidId(linkId) &&
+        linkId.size() >= 16 &&
+        isValidCloudLink(incoming()) &&
+        incoming().id == linkId &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerifiedUser() &&
+        isValidId(linkId) &&
+        existing().authorUid == request.auth.uid;
+
+      match /slides/{slideId} {
+        allow get: if isValidId(linkId) &&
+          linkId.size() >= 16 &&
+          isValidId(slideId) &&
+          exists(/databases/$(database)/documents/cloud_links/$(linkId));
+        allow list: if isValidId(linkId) &&
+          linkId.size() >= 16 &&
+          exists(/databases/$(database)/documents/cloud_links/$(linkId));
+        allow create: if isVerifiedUser() &&
+          isValidId(linkId) &&
+          isValidId(slideId) &&
+          isValidDeckSlide(incoming()) &&
+          incoming().id == slideId &&
+          incoming().updatedAt == request.time &&
+          get(/databases/$(database)/documents/cloud_links/$(linkId)).data.authorUid == request.auth.uid;
+        allow update: if false;
+        allow delete: if isVerifiedUser() &&
+          isValidId(linkId) &&
+          isValidId(slideId) &&
+          get(/databases/$(database)/documents/cloud_links/$(linkId)).data.authorUid == request.auth.uid;
+      }
+    }
+  }
+}

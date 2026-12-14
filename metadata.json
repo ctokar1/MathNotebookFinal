@@ -1,0 +1,6 @@
+{
+  "name": "AxiomBoard",
+  "description": "High school mathematics digital whiteboard, gesture studio, interactive lesson builder, and shared teacher presentation library.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

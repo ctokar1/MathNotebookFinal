@@ -1,0 +1,2244 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Check,
+  Eraser,
+  GripHorizontal,
+  Lock,
+  Move,
+  Pencil,
+  Plus,
+  RotateCw,
+  Sparkles,
+  Trash2,
+  Unlock,
+  X,
+} from 'lucide-react';
+import type {
+  BoardElement,
+  CurtainState,
+  InputGestureSettings,
+  PenType,
+  PlottedPoint,
+  ShapeKind,
+  Slide,
+  Stroke,
+  StrokePoint,
+  ToolMode,
+} from '../types/board';
+import {
+  createId,
+  detectClosedLoop,
+  getStrokeBounds,
+  getTextFontCss,
+  isPointInPolygon,
+  pointDistance,
+  recognizeGeometricShape,
+  splitStrokeByEraser,
+} from '../lib/mathUtils';
+import { MathRenderer } from './MathRenderer';
+import { GraphWidget } from './GraphWidget';
+import { DataTableWidget } from './DataTableWidget';
+import { Model3DViewer } from './Model3DViewer';
+import { SortingGameWidget } from './SortingGameWidget';
+import { RevealCardWidget } from './RevealCardWidget';
+
+export const PAGE_WIDTH = 1280;
+export const DEFAULT_PAGE_HEIGHT = 720;
+
+export function isLineShapeKind(kind: ShapeKind): boolean {
+  return kind === 'line' || kind === 'arrow' || kind === 'double-arrow' || kind === 'dashed-line';
+}
+
+interface WhiteboardCanvasProps {
+  slide: Slide;
+  toolMode: ToolMode;
+  penType: PenType;
+  penColor: string;
+  penSize: number;
+  eraserSize: number;
+  shapeKind: ShapeKind;
+  gestureSettings: InputGestureSettings;
+  readOnly?: boolean;
+  onChangeSlide: (updater: (prev: Slide) => Slide, pushUndo?: boolean) => void;
+  onPlotPointsFromTable: (points: PlottedPoint[], title: string) => void;
+  selectedElementId: string | null;
+  onSelectElement: (id: string | null) => void;
+  viewport: { x: number; y: number; scale: number };
+  onViewportChange: (vp: { x: number; y: number; scale: number }) => void;
+  onStartCanvasInteraction?: () => void;
+  selectedStrokeIds?: string[];
+  onSelectStrokes?: (ids: string[]) => void;
+  mathSelectMode?: boolean;
+  onRecognizeStrokes?: (ids: string[]) => void;
+}
+
+interface ActiveStroke {
+  points: StrokePoint[];
+  penType: PenType | 'laser';
+  color: string;
+  width: number;
+  opacity: number;
+  isPalmErase: boolean;
+  isCircleLoop: boolean;
+  startedAt: number;
+}
+
+interface CircleEraseCandidate {
+  polygon: { x: number; y: number }[];
+  centroid: { x: number; y: number };
+  strokeIds: string[];
+  elementIds: string[];
+}
+
+export function WhiteboardCanvas({
+  slide,
+  toolMode,
+  penType,
+  penColor,
+  penSize,
+  eraserSize,
+  shapeKind,
+  gestureSettings,
+  readOnly = false,
+  onChangeSlide,
+  onPlotPointsFromTable,
+  selectedElementId,
+  onSelectElement,
+  viewport,
+  onViewportChange,
+  onStartCanvasInteraction,
+  selectedStrokeIds = [],
+  onSelectStrokes,
+  mathSelectMode = false,
+  onRecognizeStrokes,
+}: WhiteboardCanvasProps) {
+  const pageHeight = slide.canvasHeight || DEFAULT_PAGE_HEIGHT;
+
+  const containerRef = useRef<HTMLDivElement>(null);
+  const bgCanvasRef = useRef<HTMLCanvasElement>(null);
+  const inkCanvasRef = useRef<HTMLCanvasElement>(null);
+  const editingTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const activeStrokesRef = useRef<Map<number, ActiveStroke>>(new Map());
+  const eraserPathRef = useRef<Map<number, StrokePoint[]>>(new Map());
+  const hasPushedEraseUndoRef = useRef(false);
+  const hasPushedDragUndoRef = useRef(false);
+  const hoverWorldPtRef = useRef<{ x: number; y: number } | null>(null);
+
+  const touchPointsRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchStartRef = useRef<{ dist: number; cx: number; cy: number; vp: typeof viewport } | null>(null);
+  const panDragRef = useRef<{ startX: number; startY: number; origVp: typeof viewport } | null>(null);
+  const shapeDraftRef = useRef<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
+  const marqueeDraftRef = useRef<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
+  const laserStrokesRef = useRef<Stroke[]>([]);
+  const [circleCandidate, setCircleCandidate] = useState<CircleEraseCandidate | null>(null);
+  const [editingTextId, setEditingTextId] = useState<string | null>(null);
+  const [spacePressed, setSpacePressed] = useState(false);
+  const hasAutoFitRef = useRef(false);
+
+  const dragElRef = useRef<{
+    id: string;
+    mode:
+      | 'move'
+      | 'resize'
+      | 'resize-w'
+      | 'resize-h'
+      | 'text-scale-corner'
+      | 'rotate'
+      | 'line-start'
+      | 'line-end';
+    startWorldX: number;
+    startWorldY: number;
+    origX: number;
+    origY: number;
+    origW: number;
+    origH: number;
+    origRot: number;
+    origFontSize?: number;
+  } | null>(null);
+
+  const curtainDragRef = useRef<{
+    edge: CurtainState['edge'];
+    startPos: number;
+    origCoverage: number;
+  } | null>(null);
+
+  // Focus textarea reliably whenever editingTextId activates
+  useEffect(() => {
+    if (!editingTextId) return;
+    const raf = requestAnimationFrame(() => {
+      const ta = editingTextareaRef.current;
+      if (ta) {
+        ta.focus();
+        const len = ta.value.length;
+        ta.setSelectionRange(len, len);
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [editingTextId]);
+
+  // Clamp viewport so the board page always has a firm top edge (y=0) and never drifts infinitely
+  const clampViewport = useCallback(
+    (next: { x: number; y: number; scale: number }) => {
+      const container = containerRef.current;
+      if (!container) return next;
+      const cw = container.clientWidth;
+      const ch = container.clientHeight;
+      const scale = Math.max(0.35, Math.min(3.0, next.scale));
+      const scaledW = PAGE_WIDTH * scale;
+      const scaledH = pageHeight * scale;
+
+      const topPad = 24;
+      const bottomPad = 110;
+
+      let y = next.y;
+      if (scaledH + topPad + bottomPad <= ch) {
+        y = Math.max(16, (ch - scaledH) / 2);
+      } else {
+        const minY = ch - scaledH - bottomPad;
+        const maxY = topPad;
+        y = Math.max(minY, Math.min(maxY, y));
+      }
+
+      let x = next.x;
+      if (scaledW + 48 <= cw) {
+        x = (cw - scaledW) / 2;
+      } else {
+        const minX = cw - scaledW - 32;
+        const maxX = 32;
+        x = Math.max(minX, Math.min(maxX, x));
+      }
+
+      return { x, y, scale };
+    },
+    [pageHeight],
+  );
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container || hasAutoFitRef.current) return;
+    hasAutoFitRef.current = true;
+    const cw = container.clientWidth;
+    const ch = container.clientHeight;
+    if (cw > 0 && ch > 0) {
+      const fitScale = Math.min((cw - 48) / PAGE_WIDTH, (ch - 56) / DEFAULT_PAGE_HEIGHT, 1);
+      const scale = Math.max(0.45, Number(fitScale.toFixed(3)));
+      onViewportChange(
+        clampViewport({
+          scale,
+          x: (cw - PAGE_WIDTH * scale) / 2,
+          y: Math.max(16, (ch - DEFAULT_PAGE_HEIGHT * scale) / 2),
+        }),
+      );
+    }
+  }, [clampViewport, onViewportChange]);
+
+  useEffect(() => {
+    const clamped = clampViewport(viewport);
+    if (clamped.x !== viewport.x || clamped.y !== viewport.y || clamped.scale !== viewport.scale) {
+      onViewportChange(clamped);
+    }
+  }, [pageHeight]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.code === 'Space' &&
+        !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)
+      ) {
+        setSpacePressed(true);
+      }
+      if (
+        (e.key === 'Delete' || e.key === 'Backspace') &&
+        selectedElementId &&
+        !editingTextId &&
+        !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) &&
+        !readOnly
+      ) {
+        onChangeSlide(
+          (prev) => ({
+            ...prev,
+            elements: prev.elements.filter((el) => el.id !== selectedElementId || el.locked),
+          }),
+          true,
+        );
+        onSelectElement(null);
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') setSpacePressed(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [selectedElementId, editingTextId, readOnly, onChangeSlide, onSelectElement]);
+
+  const screenToWorld = useCallback(
+    (clientX: number, clientY: number, clampToPage = false) => {
+      const rect = containerRef.current?.getBoundingClientRect();
+      const rawX = rect ? (clientX - rect.left - viewport.x) / viewport.scale : clientX;
+      const rawY = rect ? (clientY - rect.top - viewport.y) / viewport.scale : clientY;
+      if (!clampToPage) return { x: rawX, y: rawY };
+      return {
+        x: Math.max(0, Math.min(PAGE_WIDTH, rawX)),
+        y: Math.max(0, Math.min(pageHeight, rawY)),
+      };
+    },
+    [viewport, pageHeight],
+  );
+
+  // Layer 1 (Background Grid Sheet) & Layer 4 (Top Ink Overlay above elements)
+  const redrawCanvas = useCallback(() => {
+    const bgCanvas = bgCanvasRef.current;
+    const inkCanvas = inkCanvasRef.current;
+    const container = containerRef.current;
+    if (!bgCanvas || !inkCanvas || !container) return;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = container.clientWidth;
+    const h = container.clientHeight;
+    const targetW = Math.floor(w * dpr);
+    const targetH = Math.floor(h * dpr);
+
+    if (bgCanvas.width !== targetW || bgCanvas.height !== targetH) {
+      bgCanvas.width = targetW;
+      bgCanvas.height = targetH;
+    }
+    if (inkCanvas.width !== targetW || inkCanvas.height !== targetH) {
+      inkCanvas.width = targetW;
+      inkCanvas.height = targetH;
+    }
+
+    // 1. Background Desk + Sheet + Math Grid
+    const bgCtx = bgCanvas.getContext('2d');
+    if (bgCtx) {
+      bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      bgCtx.clearRect(0, 0, w, h);
+      bgCtx.fillStyle = '#E2E8F0';
+      bgCtx.fillRect(0, 0, w, h);
+
+      bgCtx.save();
+      bgCtx.translate(viewport.x, viewport.y);
+      bgCtx.scale(viewport.scale, viewport.scale);
+
+      bgCtx.save();
+      bgCtx.shadowColor = 'rgba(15, 23, 42, 0.12)';
+      bgCtx.shadowBlur = 18;
+      bgCtx.shadowOffsetY = 4;
+      bgCtx.fillStyle = slide.backgroundColor || '#FFFFFF';
+      bgCtx.fillRect(0, 0, PAGE_WIDTH, pageHeight);
+      bgCtx.restore();
+
+      bgCtx.save();
+      bgCtx.beginPath();
+      bgCtx.rect(0, 0, PAGE_WIDTH, pageHeight);
+      bgCtx.clip();
+      drawPageGrid(bgCtx, slide.backgroundType, PAGE_WIDTH, pageHeight, viewport.scale);
+      bgCtx.restore();
+
+      bgCtx.restore();
+    }
+
+    // 2. Top Ink Layer (always visible over PDFs, images, shapes, graphs, and embedded sites!)
+    const inkCtx = inkCanvas.getContext('2d');
+    if (inkCtx) {
+      inkCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      inkCtx.clearRect(0, 0, w, h);
+
+      inkCtx.save();
+      inkCtx.translate(viewport.x, viewport.y);
+      inkCtx.scale(viewport.scale, viewport.scale);
+
+      inkCtx.save();
+      inkCtx.beginPath();
+      inkCtx.rect(0, 0, PAGE_WIDTH, pageHeight);
+      inkCtx.clip();
+
+      for (const s of slide.strokes) {
+        drawSingleStroke(inkCtx, s);
+      }
+
+      activeStrokesRef.current.forEach((active) => {
+        if (active.isPalmErase) {
+          const last = active.points[active.points.length - 1];
+          if (last) {
+            inkCtx.save();
+            inkCtx.strokeStyle = '#475569';
+            inkCtx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+            inkCtx.lineWidth = 1.5 / viewport.scale;
+            inkCtx.beginPath();
+            inkCtx.arc(last.x, last.y, active.width, 0, Math.PI * 2);
+            inkCtx.fill();
+            inkCtx.stroke();
+            inkCtx.restore();
+          }
+          return;
+        }
+        if (active.isCircleLoop) {
+          inkCtx.save();
+          inkCtx.strokeStyle = '#DC2626';
+          inkCtx.lineWidth = 2.5 / viewport.scale;
+          inkCtx.setLineDash([7 / viewport.scale, 5 / viewport.scale]);
+          inkCtx.beginPath();
+          active.points.forEach((p, idx) => {
+            if (idx === 0) inkCtx.moveTo(p.x, p.y);
+            else inkCtx.lineTo(p.x, p.y);
+          });
+          inkCtx.stroke();
+          inkCtx.restore();
+          return;
+        }
+        drawSingleStroke(inkCtx, {
+          id: 'active',
+          penType: active.penType,
+          color: active.color,
+          width: active.width,
+          opacity: active.opacity,
+          points: active.points,
+          createdAt: active.startedAt,
+        });
+      });
+
+      const now = Date.now();
+      laserStrokesRef.current = laserStrokesRef.current.filter((ls) => now - ls.createdAt < 1800);
+      for (const ls of laserStrokesRef.current) {
+        const age = (now - ls.createdAt) / 1800;
+        drawSingleStroke(inkCtx, { ...ls, opacity: Math.max(0, 1 - age) });
+      }
+
+      if (shapeDraftRef.current) {
+        const d = shapeDraftRef.current;
+        drawShapePreview(inkCtx, shapeKind, d.x1, d.y1, d.x2 - d.x1, d.y2 - d.y1, penColor, penSize);
+      }
+
+      if (circleCandidate) {
+        inkCtx.save();
+        inkCtx.strokeStyle = '#DC2626';
+        inkCtx.fillStyle = 'rgba(220, 38, 38, 0.08)';
+        inkCtx.lineWidth = 2.5 / viewport.scale;
+        inkCtx.setLineDash([8 / viewport.scale, 6 / viewport.scale]);
+        inkCtx.beginPath();
+        circleCandidate.polygon.forEach((p, idx) => {
+          if (idx === 0) inkCtx.moveTo(p.x, p.y);
+          else inkCtx.lineTo(p.x, p.y);
+        });
+        inkCtx.closePath();
+        inkCtx.fill();
+        inkCtx.stroke();
+        inkCtx.restore();
+      }
+
+      if (marqueeDraftRef.current) {
+        const m = marqueeDraftRef.current;
+        const mx = Math.min(m.x1, m.x2);
+        const my = Math.min(m.y1, m.y2);
+        const mw = Math.abs(m.x2 - m.x1);
+        const mh = Math.abs(m.y2 - m.y1);
+        inkCtx.save();
+        inkCtx.strokeStyle = '#1D4ED8';
+        inkCtx.fillStyle = 'rgba(29, 78, 216, 0.09)';
+        inkCtx.lineWidth = 2 / viewport.scale;
+        inkCtx.setLineDash([6 / viewport.scale, 4 / viewport.scale]);
+        inkCtx.fillRect(mx, my, mw, mh);
+        inkCtx.strokeRect(mx, my, mw, mh);
+        inkCtx.restore();
+      }
+
+      if (selectedStrokeIds.length > 0) {
+        const selPts = slide.strokes
+          .filter((s) => selectedStrokeIds.includes(s.id))
+          .flatMap((s) => s.points);
+        if (selPts.length > 0) {
+          const b = getStrokeBounds(selPts);
+          const pad = 12;
+          inkCtx.save();
+          inkCtx.strokeStyle = '#1D4ED8';
+          inkCtx.fillStyle = 'rgba(29, 78, 216, 0.05)';
+          inkCtx.lineWidth = 2 / viewport.scale;
+          inkCtx.setLineDash([7 / viewport.scale, 4 / viewport.scale]);
+          inkCtx.fillRect(b.minX - pad, b.minY - pad, b.width + pad * 2, b.height + pad * 2);
+          inkCtx.strokeRect(b.minX - pad, b.minY - pad, b.width + pad * 2, b.height + pad * 2);
+          inkCtx.restore();
+        }
+      }
+
+      // Live Eraser Size Cursor Ring when hovering with Eraser tool
+      if (toolMode === 'eraser' && !mathSelectMode && hoverWorldPtRef.current && !readOnly) {
+        const pt = hoverWorldPtRef.current;
+        inkCtx.save();
+        inkCtx.strokeStyle = '#475569';
+        inkCtx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+        inkCtx.lineWidth = 1.5 / viewport.scale;
+        inkCtx.beginPath();
+        inkCtx.arc(pt.x, pt.y, eraserSize / 2, 0, Math.PI * 2);
+        inkCtx.fill();
+        inkCtx.stroke();
+        inkCtx.restore();
+      }
+
+      inkCtx.restore();
+
+      // Crisp page outline
+      inkCtx.strokeStyle = '#CBD5E1';
+      inkCtx.lineWidth = 1.5 / viewport.scale;
+      inkCtx.strokeRect(0, 0, PAGE_WIDTH, pageHeight);
+
+      inkCtx.restore();
+    }
+  }, [
+    slide.backgroundColor,
+    slide.backgroundType,
+    slide.strokes,
+    pageHeight,
+    viewport,
+    shapeKind,
+    penColor,
+    penSize,
+    eraserSize,
+    toolMode,
+    readOnly,
+    circleCandidate,
+    selectedStrokeIds,
+    mathSelectMode,
+  ]);
+
+  useEffect(() => {
+    redrawCanvas();
+  }, [redrawCanvas]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      if (laserStrokesRef.current.length > 0) {
+        redrawCanvas();
+      }
+    }, 50);
+    return () => clearInterval(id);
+  }, [redrawCanvas]);
+
+  // Partial stroke eraser: removes only segments inside radius, preserving surrounding ink
+  const eraseAtWorldPoint = useCallback(
+    (wx: number, wy: number, radius: number) => {
+      let anyChanged = false;
+      onChangeSlide((prev) => {
+        const nextStrokes: Stroke[] = [];
+        for (const s of prev.strokes) {
+          const res = splitStrokeByEraser(s, wx, wy, radius);
+          if (res.changed) anyChanged = true;
+          nextStrokes.push(...res.strokes);
+        }
+        if (!anyChanged) return prev;
+        return { ...prev, strokes: nextStrokes };
+      }, !hasPushedEraseUndoRef.current);
+      if (anyChanged) {
+        hasPushedEraseUndoRef.current = true;
+      }
+    },
+    [onChangeSlide],
+  );
+
+  const executeCircleErase = useCallback(
+    (cand: CircleEraseCandidate) => {
+      const strokeSet = new Set(cand.strokeIds);
+      const elSet = new Set(cand.elementIds);
+      onChangeSlide(
+        (prev) => ({
+          ...prev,
+          strokes: prev.strokes.filter((s) => !strokeSet.has(s.id)),
+          elements: prev.elements.filter((el) => el.locked || !elSet.has(el.id)),
+        }),
+        true,
+      );
+      setCircleCandidate(null);
+    },
+    [onChangeSlide],
+  );
+
+  const handlePointerDown = (e: React.PointerEvent) => {
+    onStartCanvasInteraction?.();
+    if (readOnly) {
+      panDragRef.current = { startX: e.clientX, startY: e.clientY, origVp: { ...viewport } };
+      return;
+    }
+
+    if (e.pointerType === 'touch') {
+      touchPointsRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touchPointsRef.current.size === 2) {
+        const pts = Array.from(touchPointsRef.current.values());
+        pinchStartRef.current = {
+          dist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y),
+          cx: (pts[0].x + pts[1].x) / 2,
+          cy: (pts[0].y + pts[1].y) / 2,
+          vp: { ...viewport },
+        };
+        activeStrokesRef.current.clear();
+        return;
+      }
+    }
+
+    const worldPt = screenToWorld(e.clientX, e.clientY, true);
+
+    if (circleCandidate && isPointInPolygon(worldPt, circleCandidate.polygon)) {
+      executeCircleErase(circleCandidate);
+      return;
+    } else if (circleCandidate) {
+      setCircleCandidate(null);
+    }
+
+    const isBroadPalm =
+      gestureSettings.palmEraseEnabled &&
+      ((e.width && e.width > 34) || (e.height && e.height > 34));
+
+    const effectiveTool: ToolMode = isBroadPalm
+      ? 'eraser'
+      : e.pointerType === 'pen' && toolMode === 'select'
+        ? 'pen'
+        : e.pointerType === 'touch' && gestureSettings.stylusOnlyInk && toolMode === 'pen'
+          ? 'select'
+          : toolMode;
+
+    if (spacePressed || (!mathSelectMode && effectiveTool === 'pan') || e.button === 1) {
+      panDragRef.current = { startX: e.clientX, startY: e.clientY, origVp: { ...viewport } };
+      return;
+    }
+
+    if (mathSelectMode || effectiveTool === 'select') {
+      onSelectElement(null);
+      onSelectStrokes?.([]);
+      setEditingTextId(null);
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      marqueeDraftRef.current = { x1: worldPt.x, y1: worldPt.y, x2: worldPt.x, y2: worldPt.y };
+      redrawCanvas();
+      return;
+    }
+
+    if (effectiveTool === 'text') {
+      e.preventDefault();
+      // If currently editing a text box, clicking outside commits it first without spawning a duplicate
+      if (editingTextId) {
+        setEditingTextId(null);
+        return;
+      }
+      const newTextId = createId('txt');
+      onChangeSlide(
+        (prev) => ({
+          ...prev,
+          elements: [
+            ...prev.elements,
+            {
+              id: newTextId,
+              kind: 'text',
+              x: Math.max(16, Math.min(PAGE_WIDTH - 260, worldPt.x)),
+              y: Math.max(16, Math.min(pageHeight - 76, worldPt.y)),
+              w: 240,
+              h: 60,
+              text: '',
+              color: penColor,
+              fontSize: 22,
+              fontFamily: 'sans',
+              align: 'left',
+            },
+          ],
+        }),
+        true,
+      );
+      onSelectElement(newTextId);
+      setEditingTextId(newTextId);
+      return;
+    }
+
+    if (effectiveTool === 'shape') {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      shapeDraftRef.current = { x1: worldPt.x, y1: worldPt.y, x2: worldPt.x, y2: worldPt.y };
+      redrawCanvas();
+      return;
+    }
+
+    if (effectiveTool === 'eraser') {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      hasPushedEraseUndoRef.current = false;
+      const radius = isBroadPalm ? 36 : eraserSize / 2;
+
+      // Always erase ink under the brush tip AND track closed loops for instant circle-to-erase
+      eraserPathRef.current.set(e.pointerId, [{ x: worldPt.x, y: worldPt.y, p: 0.5, t: 0 }]);
+      activeStrokesRef.current.set(e.pointerId, {
+        points: [{ x: worldPt.x, y: worldPt.y, p: 0.5, t: 0 }],
+        penType: 'ballpoint',
+        color: '#DC2626',
+        width: radius,
+        opacity: 1,
+        isPalmErase: true,
+        isCircleLoop: false,
+        startedAt: Date.now(),
+      });
+      eraseAtWorldPoint(worldPt.x, worldPt.y, radius);
+      redrawCanvas();
+      return;
+    }
+
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    const activePenType: PenType | 'laser' = effectiveTool === 'laser' ? 'laser' : penType;
+    const width =
+      activePenType === 'highlighter'
+        ? Math.max(16, penSize * 3.2)
+        : activePenType === 'laser'
+          ? 5
+          : penSize;
+    const opacity = activePenType === 'highlighter' ? 0.34 : 1;
+    const color = effectiveTool === 'laser' ? '#EF4444' : penColor;
+
+    activeStrokesRef.current.set(e.pointerId, {
+      points: [{ x: worldPt.x, y: worldPt.y, p: e.pressure || 0.5, t: 0 }],
+      penType: activePenType,
+      color,
+      width,
+      opacity,
+      isPalmErase: false,
+      isCircleLoop: false,
+      startedAt: Date.now(),
+    });
+    redrawCanvas();
+  };
+
+  const handlePointerMove = (e: React.PointerEvent) => {
+    const hoverPt = screenToWorld(e.clientX, e.clientY, true);
+    hoverWorldPtRef.current = hoverPt;
+
+    if (dragElRef.current) {
+      const d = dragElRef.current;
+      const wPt = screenToWorld(e.clientX, e.clientY, false);
+      const dx = wPt.x - d.startWorldX;
+      const dy = wPt.y - d.startWorldY;
+      const shouldPushUndo = !hasPushedDragUndoRef.current && (Math.abs(dx) > 1 || Math.abs(dy) > 1);
+      if (shouldPushUndo) hasPushedDragUndoRef.current = true;
+      onChangeSlide(
+        (prev) => ({
+          ...prev,
+          elements: prev.elements.map((el) => {
+            if (el.id !== d.id) return el;
+            if (d.mode === 'move') {
+              return {
+                ...el,
+                x: Math.max(0, Math.min(PAGE_WIDTH - Math.max(24, Math.abs(el.w)), d.origX + dx)),
+                y: Math.max(0, Math.min(pageHeight - Math.max(24, Math.abs(el.h)), d.origY + dy)),
+              };
+            }
+            if (d.mode === 'rotate') {
+              const cx = d.origX + d.origW / 2;
+              const cy = d.origY + d.origH / 2;
+              let angleDeg = (Math.atan2(wPt.y - cy, wPt.x - cx) * 180) / Math.PI + 90;
+              if (e.shiftKey) angleDeg = Math.round(angleDeg / 15) * 15;
+              else angleDeg = Math.round(angleDeg);
+              return { ...el, rotation: ((angleDeg % 360) + 360) % 360 };
+            }
+            if (d.mode === 'line-start') {
+              const endX = d.origX + d.origW;
+              const endY = d.origY + d.origH;
+              const newX = Math.max(0, Math.min(PAGE_WIDTH, d.origX + dx));
+              const newY = Math.max(0, Math.min(pageHeight, d.origY + dy));
+              return { ...el, x: newX, y: newY, w: endX - newX, h: endY - newY };
+            }
+            if (d.mode === 'line-end') {
+              const newEndX = Math.max(0, Math.min(PAGE_WIDTH, d.origX + d.origW + dx));
+              const newEndY = Math.max(0, Math.min(pageHeight, d.origY + d.origH + dy));
+              return { ...el, w: newEndX - d.origX, h: newEndY - d.origY };
+            }
+            if (d.mode === 'resize-w') {
+              return {
+                ...el,
+                w: Math.max(60, Math.min(PAGE_WIDTH - el.x, Math.round(d.origW + dx))),
+              };
+            }
+            if (d.mode === 'resize-h') {
+              return {
+                ...el,
+                h: Math.max(36, Math.min(pageHeight - el.y, Math.round(d.origH + dy))),
+              };
+            }
+            if (d.mode === 'text-scale-corner' && el.kind === 'text') {
+              const nextW = Math.max(60, Math.min(PAGE_WIDTH - el.x, d.origW + dx));
+              const nextH = Math.max(36, Math.min(pageHeight - el.y, d.origH + dy));
+              const origDiag = Math.max(40, Math.hypot(d.origW, d.origH));
+              const nextDiag = Math.hypot(nextW, nextH);
+              const scale = Math.max(0.35, Math.min(4.5, nextDiag / origDiag));
+              const nextFont = Math.max(10, Math.min(144, Math.round((d.origFontSize || 22) * scale)));
+              return {
+                ...el,
+                w: Math.round(nextW),
+                h: Math.round(nextH),
+                fontSize: nextFont,
+              };
+            }
+            return {
+              ...el,
+              w: Math.max(40, Math.min(PAGE_WIDTH - el.x, d.origW + dx)),
+              h: Math.max(32, Math.min(pageHeight - el.y, d.origH + dy)),
+            };
+          }),
+        }),
+        shouldPushUndo,
+      );
+      return;
+    }
+
+    if (curtainDragRef.current && containerRef.current) {
+      const c = curtainDragRef.current;
+      const rect = containerRef.current.getBoundingClientRect();
+      let nextCov = c.origCoverage;
+      if (c.edge === 'top') nextCov = ((e.clientY - rect.top) / rect.height) * 100;
+      else if (c.edge === 'bottom') nextCov = ((rect.bottom - e.clientY) / rect.height) * 100;
+      else if (c.edge === 'left') nextCov = ((e.clientX - rect.left) / rect.width) * 100;
+      else nextCov = ((rect.right - e.clientX) / rect.width) * 100;
+      nextCov = Math.max(8, Math.min(96, Math.round(nextCov)));
+      onChangeSlide(
+        (prev) => ({
+          ...prev,
+          curtain: { enabled: true, edge: c.edge, coverage: nextCov },
+        }),
+        false,
+      );
+      return;
+    }
+
+    if (e.pointerType === 'touch' && touchPointsRef.current.has(e.pointerId)) {
+      touchPointsRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touchPointsRef.current.size === 2 && pinchStartRef.current) {
+        const pts = Array.from(touchPointsRef.current.values());
+        const newDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        const newCx = (pts[0].x + pts[1].x) / 2;
+        const newCy = (pts[0].y + pts[1].y) / 2;
+        const ratio = newDist / Math.max(pinchStartRef.current.dist, 1);
+        const nextScale = Math.max(0.35, Math.min(3.0, pinchStartRef.current.vp.scale * ratio));
+        onViewportChange(
+          clampViewport({
+            scale: nextScale,
+            x: pinchStartRef.current.vp.x + (newCx - pinchStartRef.current.cx),
+            y: pinchStartRef.current.vp.y + (newCy - pinchStartRef.current.cy),
+          }),
+        );
+        return;
+      }
+    }
+
+    if (panDragRef.current) {
+      const dx = e.clientX - panDragRef.current.startX;
+      const dy = e.clientY - panDragRef.current.startY;
+      onViewportChange(
+        clampViewport({
+          ...panDragRef.current.origVp,
+          x: panDragRef.current.origVp.x + dx,
+          y: panDragRef.current.origVp.y + dy,
+        }),
+      );
+      return;
+    }
+
+    const worldPt = screenToWorld(e.clientX, e.clientY, true);
+
+    if (marqueeDraftRef.current) {
+      marqueeDraftRef.current.x2 = worldPt.x;
+      marqueeDraftRef.current.y2 = worldPt.y;
+      redrawCanvas();
+      return;
+    }
+
+    if (shapeDraftRef.current) {
+      shapeDraftRef.current.x2 = worldPt.x;
+      shapeDraftRef.current.y2 = worldPt.y;
+      redrawCanvas();
+      return;
+    }
+
+    const active = activeStrokesRef.current.get(e.pointerId);
+    if (!active) {
+      if (toolMode === 'eraser') redrawCanvas();
+      return;
+    }
+
+    const last = active.points[active.points.length - 1];
+    if (last && pointDistance(last, worldPt) < 1.5) return;
+
+    const pt: StrokePoint = {
+      x: worldPt.x,
+      y: worldPt.y,
+      p: e.pressure || 0.5,
+      t: Date.now() - active.startedAt,
+    };
+    active.points.push(pt);
+
+    if (active.isPalmErase) {
+      eraserPathRef.current.get(e.pointerId)?.push(pt);
+      eraseAtWorldPoint(worldPt.x, worldPt.y, active.width);
+    }
+
+    redrawCanvas();
+  };
+
+  const handlePointerUp = (e: React.PointerEvent) => {
+    dragElRef.current = null;
+    hasPushedDragUndoRef.current = false;
+    curtainDragRef.current = null;
+    touchPointsRef.current.delete(e.pointerId);
+    if (touchPointsRef.current.size < 2) pinchStartRef.current = null;
+    if (panDragRef.current) {
+      panDragRef.current = null;
+      return;
+    }
+
+    if (marqueeDraftRef.current) {
+      const m = marqueeDraftRef.current;
+      marqueeDraftRef.current = null;
+      const minX = Math.min(m.x1, m.x2);
+      const maxX = Math.max(m.x1, m.x2);
+      const minY = Math.min(m.y1, m.y2);
+      const maxY = Math.max(m.y1, m.y2);
+      if (maxX - minX > 10 || maxY - minY > 10) {
+        const matchedIds = slide.strokes
+          .filter((s) => s.points.some((p) => p.x >= minX && p.x <= maxX && p.y >= minY && p.y <= maxY))
+          .map((s) => s.id);
+        onSelectStrokes?.(matchedIds);
+        if (mathSelectMode && matchedIds.length > 0) {
+          onRecognizeStrokes?.(matchedIds);
+        }
+      }
+      redrawCanvas();
+      return;
+    }
+
+    if (shapeDraftRef.current) {
+      const d = shapeDraftRef.current;
+      shapeDraftRef.current = null;
+      const isLineLike = isLineShapeKind(shapeKind);
+      const x = isLineLike ? d.x1 : Math.min(d.x1, d.x2);
+      const y = isLineLike ? d.y1 : Math.min(d.y1, d.y2);
+      const w = isLineLike ? d.x2 - d.x1 : Math.abs(d.x2 - d.x1);
+      const h = isLineLike ? d.y2 - d.y1 : Math.abs(d.y2 - d.y1);
+
+      if (Math.hypot(w, h) > 10) {
+        const newId = createId('shp');
+        onChangeSlide(
+          (prev) => ({
+            ...prev,
+            elements: [
+              ...prev.elements,
+              {
+                id: newId,
+                kind: 'shape',
+                shapeKind,
+                x,
+                y,
+                w,
+                h,
+                strokeColor: penColor,
+                fillColor: 'transparent',
+                strokeWidth: Math.max(2, penSize),
+                dashed: shapeKind === 'dashed-line',
+                lineStyle: shapeKind === 'dashed-line' ? 'dashed' : 'solid',
+                startArrow: shapeKind === 'double-arrow',
+                endArrow: shapeKind === 'arrow' || shapeKind === 'double-arrow',
+              },
+            ],
+          }),
+          true,
+        );
+        onSelectElement(newId);
+      }
+      redrawCanvas();
+      return;
+    }
+
+    const active = activeStrokesRef.current.get(e.pointerId);
+    const erasePath = eraserPathRef.current.get(e.pointerId);
+    eraserPathRef.current.delete(e.pointerId);
+    if (!active) return;
+    activeStrokesRef.current.delete(e.pointerId);
+
+    // Handle Circle-to-Erase automatically whenever the Eraser draws a closed loop around strokes/objects
+    if (active.isCircleLoop || active.isPalmErase) {
+      const loopPts = active.isCircleLoop ? active.points : erasePath || [];
+      const loopInfo = detectClosedLoop(loopPts);
+      if (loopInfo.isClosed && (toolMode === 'eraser' || gestureSettings.circleToEraseEnabled)) {
+        const encircledStrokes = slide.strokes
+          .filter((s) => s.points.some((p) => isPointInPolygon(p, loopPts)))
+          .map((s) => s.id);
+        const encircledElements = slide.elements
+          .filter((el) => {
+            if (el.locked) return false;
+            const cx = el.kind === 'shape' && isLineShapeKind(el.shapeKind) ? el.x + el.w / 2 : el.x + el.w / 2;
+            const cy = el.kind === 'shape' && isLineShapeKind(el.shapeKind) ? el.y + el.h / 2 : el.y + el.h / 2;
+            return isPointInPolygon({ x: cx, y: cy }, loopPts);
+          })
+          .map((el) => el.id);
+
+        if (encircledStrokes.length + encircledElements.length > 0) {
+          setCircleCandidate({
+            polygon: loopPts,
+            centroid: loopInfo.centroid,
+            strokeIds: encircledStrokes,
+            elementIds: encircledElements,
+          });
+        }
+      }
+      redrawCanvas();
+      return;
+    }
+
+    if (active.penType === 'laser') {
+      laserStrokesRef.current.push({
+        id: createId('lsr'),
+        penType: 'laser',
+        color: '#EF4444',
+        width: 5,
+        opacity: 1,
+        points: active.points,
+        createdAt: Date.now(),
+      });
+      redrawCanvas();
+      return;
+    }
+
+    if (active.points.length < 2) {
+      redrawCanvas();
+      return;
+    }
+
+    if (gestureSettings.autoSnapShapes && toolMode === 'pen' && active.penType !== 'highlighter') {
+      const snapped = recognizeGeometricShape(active.points);
+      if (snapped.matched && snapped.shapeKind) {
+        onChangeSlide(
+          (prev) => ({
+            ...prev,
+            elements: [
+              ...prev.elements,
+              {
+                id: createId('shp'),
+                kind: 'shape',
+                shapeKind: snapped.shapeKind!,
+                x: snapped.x,
+                y: snapped.y,
+                w: snapped.w,
+                h: snapped.h,
+                strokeColor: active.color,
+                fillColor: 'transparent',
+                strokeWidth: Math.max(2, active.width),
+                lineStyle: 'solid',
+              },
+            ],
+          }),
+          true,
+        );
+        redrawCanvas();
+        return;
+      }
+    }
+
+    const newStroke: Stroke = {
+      id: createId('str'),
+      penType: active.penType,
+      color: active.color,
+      width: active.width,
+      opacity: active.opacity,
+      points: active.points,
+      createdAt: active.startedAt,
+    };
+
+    onChangeSlide(
+      (prev) => ({
+        ...prev,
+        strokes: [...prev.strokes, newStroke],
+      }),
+      true,
+    );
+    redrawCanvas();
+  };
+
+  const handleWheel = (e: React.WheelEvent) => {
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      const rect = containerRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const mouseX = e.clientX - rect.left;
+      const mouseY = e.clientY - rect.top;
+      const factor = e.deltaY < 0 ? 1.08 : 0.92;
+      const nextScale = Math.max(0.35, Math.min(3.0, viewport.scale * factor));
+      const worldX = (mouseX - viewport.x) / viewport.scale;
+      const worldY = (mouseY - viewport.y) / viewport.scale;
+      onViewportChange(
+        clampViewport({
+          scale: nextScale,
+          x: mouseX - worldX * nextScale,
+          y: mouseY - worldY * nextScale,
+        }),
+      );
+    } else {
+      onViewportChange(
+        clampViewport({
+          ...viewport,
+          x: viewport.x - e.deltaX,
+          y: viewport.y - e.deltaY,
+        }),
+      );
+    }
+  };
+
+  const updateElement = (id: string, patch: Partial<BoardElement>, pushUndo = true) => {
+    onChangeSlide(
+      (prev) => ({
+        ...prev,
+        elements: prev.elements.map((el) =>
+          el.id === id ? ({ ...el, ...patch } as BoardElement) : el,
+        ),
+      }),
+      pushUndo,
+    );
+  };
+
+  const deleteElement = (id: string) => {
+    onChangeSlide(
+      (prev) => ({
+        ...prev,
+        elements: prev.elements.filter((el) => el.id !== id),
+      }),
+      true,
+    );
+    if (selectedElementId === id) onSelectElement(null);
+  };
+
+  const curtain = slide.curtain;
+
+  return (
+    <div
+      ref={containerRef}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
+      onPointerLeave={() => {
+        hoverWorldPtRef.current = null;
+        if (toolMode === 'eraser') redrawCanvas();
+      }}
+      onWheel={handleWheel}
+      className={`board-surface relative w-full h-full overflow-hidden ${
+        spacePressed || (!mathSelectMode && toolMode === 'pan')
+          ? 'cursor-grab active:cursor-grabbing'
+          : mathSelectMode || toolMode === 'pen' || toolMode === 'shape'
+            ? 'cursor-crosshair'
+            : toolMode === 'text'
+              ? 'cursor-text'
+              : toolMode === 'eraser'
+                ? 'cursor-none'
+                : 'cursor-default'
+      }`}
+    >
+      {/* Layer 1: Bounded Page Sheet & Math Grid Canvas */}
+      <canvas ref={bgCanvasRef} className="absolute inset-0 w-full h-full pointer-events-none" />
+
+      {/* Layer 2: PDF or Image Background Asset clipped to 1280 x pageHeight */}
+      {slide.backgroundAsset && (slide.backgroundType === 'pdf' || slide.backgroundType === 'image') && (
+        <div
+          style={{
+            transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.scale})`,
+            transformOrigin: '0 0',
+            width: PAGE_WIDTH,
+            height: pageHeight,
+          }}
+          className="pointer-events-none absolute top-0 left-0 overflow-hidden"
+        >
+          <img
+            src={slide.backgroundAsset}
+            alt={slide.title}
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-contain object-top"
+          />
+        </div>
+      )}
+
+      {/* Layer 3: Interactive World Elements */}
+      <div
+        style={{
+          transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.scale})`,
+          transformOrigin: '0 0',
+          width: PAGE_WIDTH,
+          height: pageHeight,
+        }}
+        className="pointer-events-none absolute top-0 left-0"
+      >
+        {slide.elements.map((el) => {
+          const isSelected = selectedElementId === el.id && !readOnly;
+          const isLine = el.kind === 'shape' && isLineShapeKind(el.shapeKind);
+
+          // For line shapes, compute normalized bounding box so negative w/h lines align accurately
+          const boxLeft = isLine ? Math.min(el.x, el.x + el.w) : el.x;
+          const boxTop = isLine ? Math.min(el.y, el.y + el.h) : el.y;
+          const boxW = isLine ? Math.max(Math.abs(el.w), 16) : Math.abs(el.w);
+          const boxH = isLine ? Math.max(Math.abs(el.h), 16) : Math.abs(el.h);
+
+          const startRelX = isLine ? el.x - boxLeft : 0;
+          const startRelY = isLine ? el.y - boxTop : 0;
+          const endRelX = isLine ? el.x + el.w - boxLeft : 0;
+          const endRelY = isLine ? el.y + el.h - boxTop : 0;
+
+          const canInteractFrame = !readOnly && !mathSelectMode && toolMode === 'select';
+          const allowPointerEvents =
+            !mathSelectMode &&
+            (toolMode === 'select' ||
+              (toolMode === 'text' && el.kind === 'text') ||
+              (readOnly &&
+                (el.kind === 'sorting' ||
+                  el.kind === 'reveal' ||
+                  el.kind === 'model3d' ||
+                  el.kind === 'graph' ||
+                  el.kind === 'table' ||
+                  el.kind === 'video' ||
+                  el.kind === 'audio' ||
+                  el.kind === 'webframe')));
+
+          return (
+            <div
+              key={el.id}
+              style={{
+                left: boxLeft,
+                top: boxTop,
+                width: boxW,
+                height: boxH,
+                transform: !isLine && el.rotation ? `rotate(${el.rotation}deg)` : undefined,
+                transformOrigin: 'center center',
+                pointerEvents: allowPointerEvents ? 'auto' : 'none',
+              }}
+              onPointerDown={(e) => {
+                onStartCanvasInteraction?.();
+                if (toolMode === 'text' && el.kind === 'text' && !readOnly) {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  onSelectStrokes?.([]);
+                  onSelectElement(el.id);
+                  setEditingTextId(el.id);
+                  return;
+                }
+                if (toolMode !== 'select' && e.pointerType === 'pen') return;
+                if (toolMode === 'select' && !readOnly) {
+                  if (editingTextId === el.id) {
+                    e.stopPropagation();
+                    return;
+                  }
+                  setEditingTextId(null);
+                  e.stopPropagation();
+                  onSelectStrokes?.([]);
+                  onSelectElement(el.id);
+                  if (!el.locked) {
+                    hasPushedDragUndoRef.current = false;
+                    const wPt = screenToWorld(e.clientX, e.clientY, false);
+                    dragElRef.current = {
+                      id: el.id,
+                      mode: 'move',
+                      startWorldX: wPt.x,
+                      startWorldY: wPt.y,
+                      origX: el.x,
+                      origY: el.y,
+                      origW: el.w,
+                      origH: el.h,
+                      origRot: el.rotation || 0,
+                      origFontSize: el.kind === 'text' ? el.fontSize : undefined,
+                    };
+                  }
+                }
+              }}
+              className={`absolute group ${
+                isSelected && !isLine ? 'ring-2 ring-blue-600 ring-offset-2 rounded-lg' : ''
+              } ${isSelected && isLine ? 'ring-1 ring-blue-400/60 rounded' : ''}`}
+            >
+              {el.kind === 'shape' && <ShapeSvg shape={el} />}
+
+              {el.kind === 'text' && (
+                <div
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    if (!readOnly) {
+                      onSelectElement(el.id);
+                      setEditingTextId(el.id);
+                    }
+                  }}
+                  className="w-full h-full p-1.5"
+                >
+                  {editingTextId === el.id ? (
+                    <textarea
+                      ref={editingTextareaRef}
+                      value={el.text}
+                      placeholder="Type notes or math..."
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          e.stopPropagation();
+                          setEditingTextId(null);
+                        }
+                      }}
+                      onChange={(e) => updateElement(el.id, { text: e.target.value }, false)}
+                      onBlur={() => {
+                        if (el.text.trim() === '') {
+                          deleteElement(el.id);
+                        }
+                        setEditingTextId(null);
+                      }}
+                      style={{
+                        color: el.color,
+                        fontSize: el.fontSize,
+                        fontFamily: getTextFontCss(el.fontFamily),
+                        textDecoration: el.underline ? 'underline' : undefined,
+                        textAlign: el.align || 'left',
+                      }}
+                      className={`w-full h-full bg-white/95 border-2 border-blue-600 rounded-md p-1.5 resize-none focus:outline-none shadow-sm ${
+                        el.bold ? 'font-bold' : ''
+                      } ${el.italic ? 'italic' : ''}`}
+                    />
+                  ) : (
+                    <div
+                      style={{
+                        color: el.color,
+                        fontSize: el.fontSize,
+                        fontFamily: getTextFontCss(el.fontFamily),
+                        textDecoration: el.underline ? 'underline' : undefined,
+                        textAlign: el.align || 'left',
+                        lineHeight: 1.3,
+                      }}
+                      className={`w-full h-full whitespace-pre-wrap break-words ${
+                        el.bold ? 'font-bold' : ''
+                      } ${el.italic ? 'italic' : ''}`}
+                    >
+                      {el.text || <span className="text-slate-400 italic">Click to edit text</span>}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {el.kind === 'equation' && (
+                <div className="w-full h-full bg-white/95 border border-slate-300 rounded-xl shadow-sm p-3 flex flex-col justify-between overflow-auto">
+                  <div style={{ color: el.color, fontSize: el.fontSize }}>
+                    <MathRenderer latex={el.latex || el.plainText} />
+                  </div>
+                  {el.solution && (
+                    <div className="mt-2 pt-2 border-t border-slate-200">
+                      <button
+                        type="button"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={() => updateElement(el.id, { showSolution: !el.showSolution })}
+                        className="text-xs font-medium text-blue-700 hover:underline"
+                      >
+                        {el.showSolution ? 'Hide Solution Steps' : 'Show Solution Steps'}
+                      </button>
+                      {el.showSolution && (
+                        <div className="mt-1.5 text-xs text-slate-700 space-y-1">
+                          <div className="font-semibold text-emerald-700">{el.solution}</div>
+                          {el.steps?.map((st, idx) => (
+                            <div key={idx} className="text-slate-600">
+                              {idx + 1}. {st}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {el.kind === 'graph' && (
+                <GraphWidget
+                  element={el}
+                  onUpdate={(patch) => updateElement(el.id, patch)}
+                  interactive={canInteractFrame}
+                />
+              )}
+
+              {el.kind === 'table' && (
+                <DataTableWidget
+                  element={el}
+                  onUpdate={(patch) => updateElement(el.id, patch)}
+                  onPlotPoints={onPlotPointsFromTable}
+                  interactive={canInteractFrame}
+                />
+              )}
+
+              {el.kind === 'model3d' && (
+                <Model3DViewer
+                  element={el}
+                  onUpdate={(patch) => updateElement(el.id, patch)}
+                  interactive={canInteractFrame}
+                />
+              )}
+
+              {el.kind === 'sorting' && (
+                <SortingGameWidget
+                  element={el}
+                  onUpdate={(patch) => updateElement(el.id, patch)}
+                />
+              )}
+
+              {el.kind === 'reveal' && (
+                <RevealCardWidget
+                  element={el}
+                  onUpdate={(patch) => updateElement(el.id, patch)}
+                />
+              )}
+
+              {el.kind === 'image' && (
+                <div className="w-full h-full rounded-xl overflow-hidden border border-slate-200 bg-white shadow-sm flex flex-col">
+                  <img
+                    src={el.src}
+                    alt={el.caption || 'Slide figure'}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-contain"
+                  />
+                </div>
+              )}
+
+              {el.kind === 'video' && (
+                <div className="w-full h-full rounded-xl overflow-hidden border border-slate-300 bg-slate-950 shadow-sm flex flex-col">
+                  <div className="px-3 py-1.5 bg-slate-900 text-slate-100 text-xs font-medium truncate">
+                    {el.title}
+                  </div>
+                  {isEmbeddableVideo(el.url) ? (
+                    <iframe
+                      src={toEmbedUrl(el.url)}
+                      title={el.title}
+                      className="flex-1 w-full border-0"
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                      allowFullScreen
+                    />
+                  ) : (
+                    <video
+                      src={el.url}
+                      controls
+                      onPointerDown={(e) => e.stopPropagation()}
+                      className="flex-1 w-full bg-black"
+                    />
+                  )}
+                </div>
+              )}
+
+              {el.kind === 'audio' && (
+                <div
+                  onPointerDown={(e) => e.stopPropagation()}
+                  className="w-full h-full rounded-xl border border-slate-300 bg-white shadow-sm p-3 flex flex-col justify-between"
+                >
+                  <div className="flex items-center justify-between text-xs font-semibold text-slate-800">
+                    <span className="truncate">{el.title}</span>
+                    {el.durationLabel && (
+                      <span className="text-slate-400 font-mono-math">{el.durationLabel}</span>
+                    )}
+                  </div>
+                  <audio src={el.src} controls className="w-full h-9" />
+                </div>
+              )}
+
+              {el.kind === 'webframe' && (
+                <div className="w-full h-full rounded-xl overflow-hidden border border-slate-300 bg-white shadow-sm flex flex-col">
+                  <div className="px-3 py-1.5 bg-slate-100 border-b border-slate-200 text-xs font-medium text-slate-800 flex items-center justify-between gap-2">
+                    <span className="truncate">{el.title}</span>
+                    <span className="text-[11px] font-mono-math text-slate-500 truncate max-w-[220px]">
+                      {el.url}
+                    </span>
+                  </div>
+                  <iframe
+                    src={el.url}
+                    title={el.title}
+                    className="flex-1 w-full border-0 bg-white"
+                    sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+                  />
+                </div>
+              )}
+
+              {/* Selection Action Bar + Resize / Rotate / Line Endpoint Handles */}
+              {isSelected && (
+                <>
+                  <div
+                    onPointerDown={(e) => e.stopPropagation()}
+                    className="absolute -top-11 right-0 flex items-center gap-1.5 bg-slate-900 text-white rounded-xl px-2 py-1.5 shadow-md text-xs z-30"
+                  >
+                    {el.kind === 'text' && editingTextId !== el.id && (
+                      <button
+                        type="button"
+                        onClick={() => setEditingTextId(el.id)}
+                        className="px-2 py-1 hover:bg-slate-700 rounded-lg inline-flex items-center gap-1.5 font-medium"
+                        title="Edit text"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        Edit
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => updateElement(el.id, { locked: !el.locked })}
+                      className="p-1.5 hover:bg-slate-700 rounded-lg"
+                      title={el.locked ? 'Unlock' : 'Lock position'}
+                    >
+                      {el.locked ? <Lock className="w-4 h-4" /> : <Unlock className="w-4 h-4" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteElement(el.id)}
+                      className="p-1.5 hover:bg-red-600 rounded-lg"
+                      title="Delete element"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Line-Specific Start & End Endpoint Handles for changing length and orientation */}
+                  {!el.locked && isLine && (
+                    <>
+                      <button
+                        type="button"
+                        aria-label="Drag line start point"
+                        style={{ left: startRelX, top: startRelY, transform: 'translate(-50%, -50%)' }}
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                          const wPt = screenToWorld(e.clientX, e.clientY, false);
+                          dragElRef.current = {
+                            id: el.id,
+                            mode: 'line-start',
+                            startWorldX: wPt.x,
+                            startWorldY: wPt.y,
+                            origX: el.x,
+                            origY: el.y,
+                            origW: el.w,
+                            origH: el.h,
+                            origRot: 0,
+                          };
+                        }}
+                        className="absolute w-6 h-6 rounded-full bg-white border-2 border-blue-700 shadow-md cursor-crosshair z-30"
+                        title="Drag to adjust start endpoint & orientation"
+                      />
+                      <button
+                        type="button"
+                        aria-label="Drag line end point"
+                        style={{ left: endRelX, top: endRelY, transform: 'translate(-50%, -50%)' }}
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                          const wPt = screenToWorld(e.clientX, e.clientY, false);
+                          dragElRef.current = {
+                            id: el.id,
+                            mode: 'line-end',
+                            startWorldX: wPt.x,
+                            startWorldY: wPt.y,
+                            origX: el.x,
+                            origY: el.y,
+                            origW: el.w,
+                            origH: el.h,
+                            origRot: 0,
+                          };
+                        }}
+                        className="absolute w-6 h-6 rounded-full bg-blue-700 border-2 border-white shadow-md cursor-crosshair z-30"
+                        title="Drag to adjust end length & orientation"
+                      />
+                    </>
+                  )}
+
+                  {/* 2D Shape Rotation Handle + Text Width/Height Handles + Corner Handle */}
+                  {!el.locked && !isLine && (
+                    <>
+                      {el.kind === 'shape' && (
+                        <div className="absolute -top-11 left-1/2 -translate-x-1/2 flex flex-col items-center z-30">
+                          <button
+                            type="button"
+                            aria-label="Rotate shape"
+                            onPointerDown={(e) => {
+                              e.stopPropagation();
+                              hasPushedDragUndoRef.current = false;
+                              (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                              const wPt = screenToWorld(e.clientX, e.clientY, false);
+                              dragElRef.current = {
+                                id: el.id,
+                                mode: 'rotate',
+                                startWorldX: wPt.x,
+                                startWorldY: wPt.y,
+                                origX: el.x,
+                                origY: el.y,
+                                origW: el.w,
+                                origH: el.h,
+                                origRot: el.rotation || 0,
+                              };
+                            }}
+                            className="w-8 h-8 rounded-full bg-white border-2 border-blue-700 text-blue-700 shadow-md flex items-center justify-center cursor-grab active:cursor-grabbing"
+                            title="Drag to rotate (hold Shift for 15° snap)"
+                          >
+                            <RotateCw className="w-4 h-4" />
+                          </button>
+                        </div>
+                      )}
+
+                      {el.kind === 'text' && (
+                        <>
+                          {/* Right-edge handle: make text box wider/narrower without changing font size */}
+                          <button
+                            type="button"
+                            aria-label="Resize text box width"
+                            onPointerDown={(e) => {
+                              e.stopPropagation();
+                              hasPushedDragUndoRef.current = false;
+                              (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                              const wPt = screenToWorld(e.clientX, e.clientY, false);
+                              dragElRef.current = {
+                                id: el.id,
+                                mode: 'resize-w',
+                                startWorldX: wPt.x,
+                                startWorldY: wPt.y,
+                                origX: el.x,
+                                origY: el.y,
+                                origW: el.w,
+                                origH: el.h,
+                                origRot: el.rotation || 0,
+                                origFontSize: el.fontSize,
+                              };
+                            }}
+                            className="absolute top-1/2 -right-2 -translate-y-1/2 w-3.5 h-9 rounded-full bg-white border-2 border-blue-700 shadow-md cursor-ew-resize z-30"
+                            title="Drag right edge to make text box longer/shorter (keeps font size)"
+                          />
+                          {/* Bottom-edge handle: make text box taller/shorter without changing font size */}
+                          <button
+                            type="button"
+                            aria-label="Resize text box height"
+                            onPointerDown={(e) => {
+                              e.stopPropagation();
+                              hasPushedDragUndoRef.current = false;
+                              (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                              const wPt = screenToWorld(e.clientX, e.clientY, false);
+                              dragElRef.current = {
+                                id: el.id,
+                                mode: 'resize-h',
+                                startWorldX: wPt.x,
+                                startWorldY: wPt.y,
+                                origX: el.x,
+                                origY: el.y,
+                                origW: el.w,
+                                origH: el.h,
+                                origRot: el.rotation || 0,
+                                origFontSize: el.fontSize,
+                              };
+                            }}
+                            className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-9 h-3.5 rounded-full bg-white border-2 border-blue-700 shadow-md cursor-ns-resize z-30"
+                            title="Drag bottom edge to make text box taller/shorter (keeps font size)"
+                          />
+                        </>
+                      )}
+
+                      <button
+                        type="button"
+                        aria-label={el.kind === 'text' ? 'Drag corner to resize text size' : 'Resize element'}
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          hasPushedDragUndoRef.current = false;
+                          (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                          const wPt = screenToWorld(e.clientX, e.clientY, false);
+                          dragElRef.current = {
+                            id: el.id,
+                            mode: el.kind === 'text' ? 'text-scale-corner' : 'resize',
+                            startWorldX: wPt.x,
+                            startWorldY: wPt.y,
+                            origX: el.x,
+                            origY: el.y,
+                            origW: el.w,
+                            origH: el.h,
+                            origRot: el.rotation || 0,
+                            origFontSize: el.kind === 'text' ? el.fontSize : undefined,
+                          };
+                        }}
+                        title={
+                          el.kind === 'text'
+                            ? 'Drag corner to scale text font size'
+                            : 'Drag corner to resize'
+                        }
+                        className="absolute -bottom-3 -right-3 w-7 h-7 rounded-full bg-blue-700 border-2 border-white shadow-md cursor-nwse-resize flex items-center justify-center z-30"
+                      >
+                        <Move className="w-3.5 h-3.5 text-white" />
+                      </button>
+                    </>
+                  )}
+                </>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Layer 4: Top Live Ink Canvas (sits cleanly over images, shapes, graphs & webframes) */}
+      <canvas ref={inkCanvasRef} className="absolute inset-0 w-full h-full pointer-events-none z-10" />
+
+      {/* Layer 5: Floating Page Controls (Selected Ink Actions, Tap-to-Erase & Add Space Below) */}
+      <div
+        style={{
+          transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.scale})`,
+          transformOrigin: '0 0',
+          width: PAGE_WIDTH,
+          height: pageHeight,
+        }}
+        className="pointer-events-none absolute top-0 left-0 z-20"
+      >
+        {(() => {
+          if (selectedStrokeIds.length === 0) return null;
+          const pts = slide.strokes
+            .filter((s) => selectedStrokeIds.includes(s.id))
+            .flatMap((s) => s.points);
+          if (pts.length === 0) return null;
+          const b = getStrokeBounds(pts);
+          return (
+            <div
+              style={{
+                left: b.cx,
+                top: Math.max(12, b.minY - 58),
+                transform: 'translateX(-50%)',
+              }}
+              onPointerDown={(e) => e.stopPropagation()}
+              className="pointer-events-auto absolute z-30 flex items-center gap-2 bg-slate-900 text-white rounded-xl shadow-xl px-2.5 py-1.5 border border-slate-700 whitespace-nowrap"
+            >
+              <button
+                type="button"
+                onClick={() => onRecognizeStrokes?.(selectedStrokeIds)}
+                className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg inline-flex items-center gap-1.5"
+              >
+                <Sparkles className="w-4 h-4 text-sky-300" />
+                Turn into Math Type ({selectedStrokeIds.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const idSet = new Set(selectedStrokeIds);
+                  onChangeSlide(
+                    (prev) => ({
+                      ...prev,
+                      strokes: prev.strokes.filter((s) => !idSet.has(s.id)),
+                    }),
+                    true,
+                  );
+                  onSelectStrokes?.([]);
+                }}
+                className="p-1.5 hover:bg-red-600 rounded-lg text-slate-200"
+                title="Delete selected ink"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onSelectStrokes?.([])}
+                className="p-1.5 hover:bg-slate-700 rounded-lg text-slate-300"
+                title="Clear selection"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          );
+        })()}
+        {circleCandidate && (
+          <div
+            style={{
+              left: circleCandidate.centroid.x,
+              top: circleCandidate.centroid.y,
+              transform: 'translate(-50%, -50%)',
+            }}
+            className="pointer-events-auto absolute z-30 flex items-center gap-1.5"
+          >
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => executeCircleErase(circleCandidate)}
+              className="px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white text-sm font-semibold rounded-xl shadow-lg inline-flex items-center gap-2 whitespace-nowrap transition-transform active:scale-95"
+            >
+              <Eraser className="w-4 h-4" />
+              Tap to Erase ({circleCandidate.strokeIds.length + circleCandidate.elementIds.length})
+            </button>
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => setCircleCandidate(null)}
+              className="p-2.5 bg-white border border-slate-300 text-slate-700 rounded-xl shadow hover:bg-slate-50 text-sm"
+              title="Keep items"
+            >
+              <Check className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        {!readOnly && (
+          <div
+            style={{
+              top: pageHeight + 16,
+              left: PAGE_WIDTH / 2,
+              transform: 'translateX(-50%)',
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="pointer-events-auto absolute flex items-center gap-2.5 whitespace-nowrap"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                const nextH = Math.min(5000, pageHeight + 360);
+                onChangeSlide((prev) => ({ ...prev, canvasHeight: nextH }), true);
+                const container = containerRef.current;
+                if (container) {
+                  const ch = container.clientHeight;
+                  const targetY = Math.min(viewport.y, ch - nextH * viewport.scale - 72);
+                  onViewportChange(clampViewport({ ...viewport, y: targetY }));
+                }
+              }}
+              className="px-5 py-2.5 bg-white border border-slate-300 hover:border-blue-600 hover:text-blue-700 text-slate-800 text-sm font-semibold rounded-xl shadow-sm inline-flex items-center gap-2 transition-colors"
+            >
+              <Plus className="w-4 h-4" />
+              Add Space Below (+360px)
+            </button>
+            {pageHeight > DEFAULT_PAGE_HEIGHT && (
+              <button
+                type="button"
+                onClick={() =>
+                  onChangeSlide(
+                    (prev) => ({
+                      ...prev,
+                      canvasHeight: Math.max(DEFAULT_PAGE_HEIGHT, pageHeight - 360),
+                    }),
+                    true,
+                  )
+                }
+                className="px-4 py-2.5 bg-white border border-slate-300 hover:bg-slate-100 text-slate-600 text-sm font-medium rounded-xl shadow-sm"
+              >
+                Trim Bottom ({PAGE_WIDTH} × {pageHeight})
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Layer 6: Hidden-Reveal Screen Shade Curtain */}
+      {curtain?.enabled && (
+        <div
+          style={{
+            ...(curtain.edge === 'top' && { top: 0, left: 0, right: 0, height: `${curtain.coverage}%` }),
+            ...(curtain.edge === 'bottom' && { bottom: 0, left: 0, right: 0, height: `${curtain.coverage}%` }),
+            ...(curtain.edge === 'left' && { top: 0, bottom: 0, left: 0, width: `${curtain.coverage}%` }),
+            ...(curtain.edge === 'right' && { top: 0, bottom: 0, right: 0, width: `${curtain.coverage}%` }),
+          }}
+          className="absolute z-30 bg-slate-900/95 border-slate-700 flex items-center justify-center shadow-lg"
+        >
+          <div className="text-center px-6">
+            <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+              Screen Shade Active
+            </p>
+            <p className="text-sm text-slate-200 mt-1">
+              Drag the handle to reveal the solution step by step
+            </p>
+            {!readOnly && (
+              <div className="mt-3 flex items-center justify-center gap-2">
+                {(['top', 'bottom', 'left', 'right'] as const).map((edge) => (
+                  <button
+                    key={edge}
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() =>
+                      onChangeSlide((prev) => ({
+                        ...prev,
+                        curtain: { enabled: true, edge, coverage: curtain.coverage },
+                      }))
+                    }
+                    className={`px-2 py-1 text-[11px] rounded capitalize ${
+                      curtain.edge === edge
+                        ? 'bg-sky-600 text-white'
+                        : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                    }`}
+                  >
+                    {edge}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() =>
+                    onChangeSlide((prev) => ({
+                      ...prev,
+                      curtain: { ...curtain, enabled: false },
+                    }))
+                  }
+                  className="px-2.5 py-1 text-[11px] bg-emerald-600 hover:bg-emerald-700 text-white rounded font-medium"
+                >
+                  Reveal All
+                </button>
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            aria-label="Drag screen shade"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+              curtainDragRef.current = {
+                edge: curtain.edge,
+                startPos: curtain.edge === 'top' || curtain.edge === 'bottom' ? e.clientY : e.clientX,
+                origCoverage: curtain.coverage,
+              };
+            }}
+            className={`absolute bg-sky-500 hover:bg-sky-400 text-white rounded-lg shadow flex items-center justify-center ${
+              curtain.edge === 'top'
+                ? '-bottom-4 left-1/2 -translate-x-1/2 w-20 h-9 cursor-ns-resize'
+                : curtain.edge === 'bottom'
+                  ? '-top-4 left-1/2 -translate-x-1/2 w-20 h-9 cursor-ns-resize'
+                  : curtain.edge === 'left'
+                    ? '-right-4 top-1/2 -translate-y-1/2 w-9 h-20 cursor-ew-resize'
+                    : '-left-4 top-1/2 -translate-y-1/2 w-9 h-20 cursor-ew-resize'
+            }`}
+          >
+            <GripHorizontal
+              className={`w-5 h-5 ${
+                curtain.edge === 'left' || curtain.edge === 'right' ? 'rotate-90' : ''
+              }`}
+            />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ShapeSvg({ shape }: { shape: Extract<BoardElement, { kind: 'shape' }> }) {
+  const isLine = isLineShapeKind(shape.shapeKind);
+  const dash =
+    shape.lineStyle === 'dotted'
+      ? '2 6'
+      : shape.lineStyle === 'dashed' || shape.dashed || shape.shapeKind === 'dashed-line'
+        ? '8 6'
+        : undefined;
+
+  if (isLine) {
+    const w = Math.max(Math.abs(shape.w), 16);
+    const h = Math.max(Math.abs(shape.h), 16);
+    const boxLeft = Math.min(shape.x, shape.x + shape.w);
+    const boxTop = Math.min(shape.y, shape.y + shape.h);
+    const x1 = shape.x - boxLeft;
+    const y1 = shape.y - boxTop;
+    const x2 = shape.x + shape.w - boxLeft;
+    const y2 = shape.y + shape.h - boxTop;
+    const showStart = shape.startArrow ?? shape.shapeKind === 'double-arrow';
+    const showEnd = shape.endArrow ?? (shape.shapeKind === 'arrow' || shape.shapeKind === 'double-arrow');
+    const startMarkerId = `arrow_s_${shape.id}`;
+    const endMarkerId = `arrow_e_${shape.id}`;
+
+    return (
+      <svg width={w} height={h} style={{ overflow: 'visible' }}>
+        <defs>
+          <marker
+            id={endMarkerId}
+            markerWidth="10"
+            markerHeight="10"
+            refX="7"
+            refY="3"
+            orient="auto"
+          >
+            <path d="M0,0 L0,6 L8,3 z" fill={shape.strokeColor} />
+          </marker>
+          <marker
+            id={startMarkerId}
+            markerWidth="10"
+            markerHeight="10"
+            refX="7"
+            refY="3"
+            orient="auto-start-reverse"
+          >
+            <path d="M0,0 L0,6 L8,3 z" fill={shape.strokeColor} />
+          </marker>
+        </defs>
+        <line
+          x1={x1}
+          y1={y1}
+          x2={x2}
+          y2={y2}
+          stroke={shape.strokeColor}
+          strokeWidth={shape.strokeWidth}
+          strokeDasharray={dash}
+          strokeLinecap="round"
+          markerEnd={showEnd ? `url(#${endMarkerId})` : undefined}
+          markerStart={showStart ? `url(#${startMarkerId})` : undefined}
+        />
+      </svg>
+    );
+  }
+
+  const w = Math.max(Math.abs(shape.w), 2);
+  const h = Math.max(Math.abs(shape.h), 2);
+
+  return (
+    <svg width={w} height={h} className="overflow-visible">
+      {shape.shapeKind === 'rect' && (
+        <rect
+          x={0}
+          y={0}
+          width={w}
+          height={h}
+          rx={4}
+          fill={shape.fillColor}
+          stroke={shape.strokeColor}
+          strokeWidth={shape.strokeWidth}
+          strokeDasharray={dash}
+        />
+      )}
+      {shape.shapeKind === 'circle' && (
+        <ellipse
+          cx={w / 2}
+          cy={h / 2}
+          rx={w / 2}
+          ry={h / 2}
+          fill={shape.fillColor}
+          stroke={shape.strokeColor}
+          strokeWidth={shape.strokeWidth}
+          strokeDasharray={dash}
+        />
+      )}
+      {shape.shapeKind === 'triangle' && (
+        <polygon
+          points={`${w / 2},0 0,${h} ${w},${h}`}
+          fill={shape.fillColor}
+          stroke={shape.strokeColor}
+          strokeWidth={shape.strokeWidth}
+          strokeDasharray={dash}
+          strokeLinejoin="round"
+        />
+      )}
+      {shape.shapeKind === 'right-triangle' && (
+        <g>
+          <polygon
+            points={`0,0 0,${h} ${w},${h}`}
+            fill={shape.fillColor}
+            stroke={shape.strokeColor}
+            strokeWidth={shape.strokeWidth}
+            strokeDasharray={dash}
+            strokeLinejoin="round"
+          />
+          <polyline
+            points={`0,${h - 14} 14,${h - 14} 14,${h}`}
+            fill="none"
+            stroke={shape.strokeColor}
+            strokeWidth={Math.max(1.5, shape.strokeWidth * 0.7)}
+          />
+        </g>
+      )}
+      {shape.shapeKind === 'parallelogram' && (
+        <polygon
+          points={`${w * 0.22},0 ${w},0 ${w * 0.78},${h} 0,${h}`}
+          fill={shape.fillColor}
+          stroke={shape.strokeColor}
+          strokeWidth={shape.strokeWidth}
+          strokeDasharray={dash}
+          strokeLinejoin="round"
+        />
+      )}
+      {shape.shapeKind === 'trapezoid' && (
+        <polygon
+          points={`${w * 0.2},0 ${w * 0.8},0 ${w},${h} 0,${h}`}
+          fill={shape.fillColor}
+          stroke={shape.strokeColor}
+          strokeWidth={shape.strokeWidth}
+          strokeDasharray={dash}
+          strokeLinejoin="round"
+        />
+      )}
+      {shape.shapeKind === 'axes' && (
+        <g stroke={shape.strokeColor} strokeWidth={shape.strokeWidth} strokeDasharray={dash}>
+          <line x1={0} y1={h / 2} x2={w} y2={h / 2} />
+          <line x1={w / 2} y1={0} x2={w / 2} y2={h} />
+        </g>
+      )}
+    </svg>
+  );
+}
+
+function drawPageGrid(
+  ctx: CanvasRenderingContext2D,
+  type: Slide['backgroundType'],
+  pageW: number,
+  pageH: number,
+  scale: number,
+) {
+  if (type === 'blank' || type === 'pdf' || type === 'image') return;
+
+  ctx.save();
+  if (type === 'grid' || type === 'coordinate') {
+    const step = 40;
+    ctx.strokeStyle = '#E2E8F0';
+    ctx.lineWidth = 1 / scale;
+
+    ctx.beginPath();
+    for (let x = step; x < pageW; x += step) {
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, pageH);
+    }
+    for (let y = step; y < pageH; y += step) {
+      ctx.moveTo(0, y);
+      ctx.lineTo(pageW, y);
+    }
+    ctx.stroke();
+
+    if (type === 'coordinate') {
+      const originX = pageW / 2;
+      const originY = 360;
+      ctx.strokeStyle = '#64748B';
+      ctx.lineWidth = 2 / scale;
+      ctx.beginPath();
+      ctx.moveTo(0, originY);
+      ctx.lineTo(pageW, originY);
+      ctx.moveTo(originX, 0);
+      ctx.lineTo(originX, pageH);
+      ctx.stroke();
+    }
+  } else if (type === 'lined') {
+    const step = 36;
+    ctx.strokeStyle = '#DBEAFE';
+    ctx.lineWidth = 1 / scale;
+    ctx.beginPath();
+    for (let y = step; y < pageH; y += step) {
+      ctx.moveTo(0, y);
+      ctx.lineTo(pageW, y);
+    }
+    ctx.stroke();
+  } else if (type === 'isometric') {
+    const step = 36;
+    ctx.fillStyle = '#CBD5E1';
+    for (let y = 24; y < pageH; y += step) {
+      const offset = (Math.round(y / step) % 2) * (step / 2);
+      for (let x = 24 + offset; x < pageW; x += step) {
+        ctx.fillRect(x - 1.5, y - 1.5, 3, 3);
+      }
+    }
+  } else if (type === 'polar') {
+    const cx = pageW / 2;
+    const cy = 360;
+    ctx.strokeStyle = '#E2E8F0';
+    ctx.lineWidth = 1 / scale;
+    for (let r = 48; r <= 820; r += 48) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    for (let a = 0; a < 12; a++) {
+      const rad = (a * Math.PI) / 6;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + Math.cos(rad) * 900, cy + Math.sin(rad) * 900);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+function drawSingleStroke(ctx: CanvasRenderingContext2D, stroke: Stroke) {
+  if (stroke.points.length < 2) return;
+  ctx.save();
+  ctx.globalAlpha = stroke.opacity;
+  ctx.strokeStyle = stroke.color;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  if (stroke.penType === 'chalk') {
+    ctx.setLineDash([1.5, 2.5]);
+  }
+
+  if (stroke.penType === 'calligraphy') {
+    for (let i = 1; i < stroke.points.length; i++) {
+      const prev = stroke.points[i - 1];
+      const curr = stroke.points[i];
+      const pressure = curr.p || 0.5;
+      ctx.lineWidth = Math.max(1.5, stroke.width * (0.5 + pressure * 1.1));
+      ctx.beginPath();
+      ctx.moveTo(prev.x, prev.y);
+      ctx.lineTo(curr.x, curr.y);
+      ctx.stroke();
+    }
+  } else {
+    ctx.lineWidth = stroke.width;
+    ctx.beginPath();
+    ctx.moveTo(stroke.points[0].x, stroke.points[0].y);
+    for (let i = 1; i < stroke.points.length - 1; i++) {
+      const midX = (stroke.points[i].x + stroke.points[i + 1].x) / 2;
+      const midY = (stroke.points[i].y + stroke.points[i + 1].y) / 2;
+      ctx.quadraticCurveTo(stroke.points[i].x, stroke.points[i].y, midX, midY);
+    }
+    const last = stroke.points[stroke.points.length - 1];
+    ctx.lineTo(last.x, last.y);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawShapePreview(
+  ctx: CanvasRenderingContext2D,
+  kind: ShapeKind,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  color: string,
+  size: number,
+) {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = Math.max(2, size);
+  if (kind === 'dashed-line') ctx.setLineDash([8, 6]);
+  ctx.beginPath();
+  const rx = Math.min(x, x + w);
+  const ry = Math.min(y, y + h);
+  const rw = Math.abs(w);
+  const rh = Math.abs(h);
+  if (kind === 'rect') {
+    ctx.strokeRect(rx, ry, rw, rh);
+  } else if (kind === 'circle') {
+    ctx.ellipse(x + w / 2, y + h / 2, rw / 2, rh / 2, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (kind === 'triangle') {
+    ctx.moveTo(rx + rw / 2, ry);
+    ctx.lineTo(rx, ry + rh);
+    ctx.lineTo(rx + rw, ry + rh);
+    ctx.closePath();
+    ctx.stroke();
+  } else if (kind === 'right-triangle') {
+    ctx.moveTo(rx, ry);
+    ctx.lineTo(rx, ry + rh);
+    ctx.lineTo(rx + rw, ry + rh);
+    ctx.closePath();
+    ctx.stroke();
+  } else if (kind === 'parallelogram') {
+    ctx.moveTo(rx + rw * 0.22, ry);
+    ctx.lineTo(rx + rw, ry);
+    ctx.lineTo(rx + rw * 0.78, ry + rh);
+    ctx.lineTo(rx, ry + rh);
+    ctx.closePath();
+    ctx.stroke();
+  } else if (kind === 'trapezoid') {
+    ctx.moveTo(rx + rw * 0.2, ry);
+    ctx.lineTo(rx + rw * 0.8, ry);
+    ctx.lineTo(rx + rw, ry + rh);
+    ctx.lineTo(rx, ry + rh);
+    ctx.closePath();
+    ctx.stroke();
+  } else if (kind === 'axes') {
+    ctx.moveTo(rx, ry + rh / 2);
+    ctx.lineTo(rx + rw, ry + rh / 2);
+    ctx.moveTo(rx + rw / 2, ry);
+    ctx.lineTo(rx + rw / 2, ry + rh);
+    ctx.stroke();
+  } else {
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + w, y + h);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function isEmbeddableVideo(url: string): boolean {
+  return /youtube\.com|youtu\.be|vimeo\.com/i.test(url);
+}
+
+function toEmbedUrl(url: string): string {
+  const ytMatch = url.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/)([a-zA-Z0-9_-]{6,})/);
+  if (ytMatch) return `https://www.youtube.com/embed/${ytMatch[1]}`;
+  const vmMatch = url.match(/vimeo\.com\/(\d+)/);
+  if (vmMatch) return `https://player.vimeo.com/video/${vmMatch[1]}`;
+  return url;
+}
