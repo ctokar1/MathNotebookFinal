@@ -69,9 +69,9 @@ export async function renderSlideToCanvas(slide: Slide, width = 1280, height = 7
   // 2. Background grid / math paper
   drawBackgroundPattern(ctx, slide.backgroundType, width, height);
 
-  // 3. Background PDF or image asset
+  // 3. Background PDF or image asset (aligned top-left just like WhiteboardCanvas object-contain object-top)
   if (slide.backgroundAsset && (slide.backgroundType === 'pdf' || slide.backgroundType === 'image')) {
-    await drawImageContained(ctx, slide.backgroundAsset, 0, 0, width, height);
+    await drawImageContained(ctx, slide.backgroundAsset, 0, 0, width, height, 'top');
   }
 
   // 4. Board elements (images, shapes, text, equations, graphs, tables, reveal summaries)
@@ -258,19 +258,26 @@ export async function renderSlideToCanvas(slide: Slide, width = 1280, height = 7
       ctx.beginPath();
       ctx.rect(gx, gy, gw, gh);
       ctx.clip();
+      const ySpan = Math.max(1e-6, el.yMax - el.yMin);
+      const clipMargin = Math.max(10, ySpan * 2.5);
       for (const fn of el.functions) {
         if (!fn.visible) continue;
         ctx.strokeStyle = fn.color;
         ctx.lineWidth = 2.2;
         ctx.beginPath();
         let started = false;
-        const steps = 140;
+        let prevVy: number | null = null;
+        const steps = 180;
         for (let i = 0; i <= steps; i++) {
           const vx = el.xMin + ((el.xMax - el.xMin) * i) / steps;
           const vy = evaluateMathExpr(fn.expr, vx);
-          if (!Number.isFinite(vy) || vy < el.yMin - 10 || vy > el.yMax + 10) {
+          if (!Number.isFinite(vy) || vy < el.yMin - clipMargin || vy > el.yMax + clipMargin) {
             started = false;
+            prevVy = null;
             continue;
+          }
+          if (prevVy !== null && Math.abs(vy - prevVy) > ySpan * 1.5) {
+            started = false;
           }
           const px = mapX(vx);
           const py = mapY(vy);
@@ -280,6 +287,7 @@ export async function renderSlideToCanvas(slide: Slide, width = 1280, height = 7
           } else {
             ctx.lineTo(px, py);
           }
+          prevVy = vy;
         }
         ctx.stroke();
       }
@@ -313,11 +321,19 @@ export async function renderSlideToCanvas(slide: Slide, width = 1280, height = 7
       ctx.strokeRect(el.x, el.y, el.w, el.h);
       ctx.fillStyle = '#0F172A';
       ctx.font = '600 14px sans-serif';
+      const cleanText = (s: string) =>
+        s
+          .replace(/\$/g, '')
+          .replace(/\\d?frac\{([^}]*)\}\{([^}]*)\}/g, '($1)/($2)')
+          .replace(/\\sqrt\{([^}]*)\}/g, '√($1)')
+          .replace(/\\text\{([^}]*)\}/g, '$1')
+          .replace(/[{}]/g, '')
+          .trim();
       const label =
         el.kind === 'reveal'
           ? el.revealed
-            ? `${el.prompt} → ${el.answerText}`
-            : `[Hidden Reveal] ${el.prompt}`
+            ? `${cleanText(el.prompt)} → ${cleanText(el.answerText)}`
+            : `[Hidden Reveal] ${cleanText(el.prompt)}`
           : el.title;
       ctx.fillText(label, el.x + 14, el.y + 24, el.w - 28);
     }
@@ -372,13 +388,14 @@ function drawBackgroundPattern(
       ctx.stroke();
     }
     if (type === 'coordinate') {
+      const originY = height >= 720 ? 360 : height / 2;
       ctx.strokeStyle = '#64748B';
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(width / 2, 0);
       ctx.lineTo(width / 2, height);
-      ctx.moveTo(0, height / 2);
-      ctx.lineTo(width, height / 2);
+      ctx.moveTo(0, originY);
+      ctx.lineTo(width, originY);
       ctx.stroke();
     }
   } else if (type === 'lined') {
@@ -400,7 +417,7 @@ function drawBackgroundPattern(
     }
   } else if (type === 'polar') {
     const cx = width / 2;
-    const cy = height / 2;
+    const cy = height >= 720 ? 360 : height / 2;
     ctx.strokeStyle = '#E2E8F0';
     ctx.lineWidth = 1;
     for (let r = 48; r < Math.max(width, height); r += 48) {
@@ -426,6 +443,7 @@ function drawImageContained(
   y: number,
   w: number,
   h: number,
+  verticalAlign: 'center' | 'top' = 'center',
 ): Promise<void> {
   return new Promise((resolve) => {
     const img = new Image();
@@ -435,7 +453,7 @@ function drawImageContained(
       const dw = img.width * scale;
       const dh = img.height * scale;
       const dx = x + (w - dw) / 2;
-      const dy = y + (h - dh) / 2;
+      const dy = verticalAlign === 'top' ? y : y + (h - dh) / 2;
       ctx.drawImage(img, dx, dy, dw, dh);
       resolve();
     };

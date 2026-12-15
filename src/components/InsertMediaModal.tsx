@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import type { BoardElement, Model3DKind } from '../types/board';
-import { createId, MATH_SYMBOL_GROUPS } from '../lib/mathUtils';
+import { createId, evaluateMathExpr, MATH_SYMBOL_GROUPS } from '../lib/mathUtils';
 
 interface InsertMediaModalProps {
   initialTab?: InsertTab;
@@ -62,7 +62,7 @@ export function InsertMediaModal({
   );
 
   // Reveal Card
-  const [revPrompt, setRevPrompt] = useState('Solve for x: 2x² - 8 = 0');
+  const [revPrompt, setRevPrompt] = useState('Solve for $x$: $2x^{2} - 8 = 0$');
   const [revAnswer, setRevAnswer] = useState('x = 2 \\text{ or } x = -2');
 
   // Video / Audio / Web
@@ -71,11 +71,14 @@ export function InsertMediaModal({
   const [audioTitle, setAudioTitle] = useState('Teacher Voice Explanation');
   const [recording, setRecording] = useState(false);
   const [recordedAudioUrl, setRecordedAudioUrl] = useState<string | null>(null);
+  const [audioError, setAudioError] = useState<string | null>(null);
+  const [sortError, setSortError] = useState<string | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const [webTitle, setWebTitle] = useState('Interactive Simulation');
   const [webUrl, setWebUrl] = useState('https://phet.colorado.edu/sims/html/graphing-quadratics/latest/graphing-quadratics_all.html');
 
   const toggleRecording = async () => {
+    setAudioError(null);
     if (recording && recorderRef.current) {
       recorderRef.current.stop();
       setRecording(false);
@@ -98,8 +101,12 @@ export function InsertMediaModal({
       recorderRef.current = rec;
       rec.start();
       setRecording(true);
-    } catch {
-      // ignore if denied
+    } catch (err) {
+      setAudioError(
+        err instanceof Error
+          ? `Microphone unavailable: ${err.message}`
+          : 'Microphone access was denied or unavailable.',
+      );
     }
   };
 
@@ -274,6 +281,16 @@ export function InsertMediaModal({
               <button
                 type="button"
                 onClick={() => {
+                  const sampleXs = [-2, 0, 2, 4];
+                  const trimmedFormula = tableFormula.trim();
+                  const initialRows = sampleXs.map((xVal) => {
+                    if (!trimmedFormula) return [String(xVal), ''];
+                    const yVal = evaluateMathExpr(trimmedFormula, xVal);
+                    return [
+                      String(xVal),
+                      Number.isFinite(yVal) ? String(Number(yVal.toFixed(3))) : '',
+                    ];
+                  });
                   onInsertElement({
                     id: createId('tbl'),
                     kind: 'table',
@@ -281,15 +298,10 @@ export function InsertMediaModal({
                     y: 160,
                     w: 360,
                     h: 220,
-                    title: tableTitle,
-                    headers: ['x', `y = ${tableFormula}`],
-                    rows: [
-                      ['-2', '-3'],
-                      ['0', '1'],
-                      ['2', '5'],
-                      ['4', '9'],
-                    ],
-                    linkedFormula: tableFormula,
+                    title: tableTitle.trim() || 'Data Table',
+                    headers: ['x', trimmedFormula ? `y = ${trimmedFormula}` : 'y'],
+                    rows: initialRows,
+                    linkedFormula: trimmedFormula || undefined,
                   });
                   onClose();
                 }}
@@ -378,6 +390,11 @@ export function InsertMediaModal({
                   className="mt-1 w-full border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono-math"
                 />
               </label>
+              {sortError && (
+                <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                  {sortError}
+                </div>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -394,6 +411,11 @@ export function InsertMediaModal({
                       label,
                       correctCategory,
                     }));
+                  if (categories.length === 0 || items.length === 0) {
+                    setSortError('Please enter at least one category and one "Card | Category" line.');
+                    return;
+                  }
+                  setSortError(null);
                   onInsertElement({
                     id: createId('srt'),
                     kind: 'sorting',
@@ -401,7 +423,7 @@ export function InsertMediaModal({
                     y: 120,
                     w: 840,
                     h: 410,
-                    title: sortTitle,
+                    title: sortTitle.trim() || 'Sorting Activity',
                     categories,
                     items,
                   });
@@ -541,6 +563,11 @@ export function InsertMediaModal({
                     />
                   </label>
                 </div>
+                {audioError && (
+                  <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">
+                    {audioError}
+                  </p>
+                )}
                 {recordedAudioUrl && (
                   <div className="flex items-center gap-2 pt-1">
                     <audio src={recordedAudioUrl} controls className="h-8 flex-1" />

@@ -328,11 +328,24 @@ export async function publishToSharedLibrary(user: User, deck: Deck): Promise<Li
 
     await setDoc(deckRef, metaPayload);
 
+    const existingSlidesSnap = isUpdate
+      ? await getDocs(collection(db, 'shared_decks', targetDeckId, 'slides'))
+      : null;
+
     const batch = writeBatch(db);
+    const keepIds = new Set<string>();
     deck.slides.slice(0, 200).forEach((slide, idx) => {
       const { slideId, payload } = buildSlidePayload(slide, idx);
+      keepIds.add(slideId);
       batch.set(doc(db, 'shared_decks', targetDeckId, 'slides', slideId), payload);
     });
+    if (existingSlidesSnap) {
+      existingSlidesSnap.docs.forEach((d) => {
+        if (!keepIds.has(d.id)) {
+          batch.delete(d.ref);
+        }
+      });
+    }
     await batch.commit();
 
     return {

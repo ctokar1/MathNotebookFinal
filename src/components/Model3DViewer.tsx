@@ -164,14 +164,21 @@ export function Model3DViewer({ element, onUpdate, interactive }: Model3DViewerP
 
     sceneStateRef.current.requestRender = requestRender;
 
+    const disposeObjectTree = (root: THREE.Object3D) => {
+      root.traverse((obj) => {
+        const renderable = obj as THREE.Mesh | THREE.LineSegments;
+        if (renderable.geometry) renderable.geometry.dispose();
+        const mat = renderable.material;
+        if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+        else if (mat) mat.dispose();
+      });
+    };
+
     const rebuildSubject = (kind: Model3DKind, wf: boolean, angleDeg: number) => {
       while (subjectGroup.children.length > 0) {
         const child = subjectGroup.children[0];
         subjectGroup.remove(child);
-        if ((child as THREE.Mesh).geometry) (child as THREE.Mesh).geometry.dispose();
-        const mat = (child as THREE.Mesh).material;
-        if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
-        else if (mat) mat.dispose();
+        disposeObjectTree(child);
       }
       sceneStateRef.current.planeMesh = undefined;
 
@@ -299,6 +306,8 @@ export function Model3DViewer({ element, onUpdate, interactive }: Model3DViewerP
       resizeObserver.disconnect();
       controls.removeEventListener('change', requestRender);
       controls.dispose();
+      disposeObjectTree(subjectGroup);
+      scene.environment?.dispose();
       renderer.dispose();
     };
   }, []);

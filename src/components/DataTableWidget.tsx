@@ -21,11 +21,13 @@ export function DataTableWidget({
     );
     // Auto-compute column 2 if linkedFormula is set and column 0 changed
     if (cIdx === 0 && element.linkedFormula && element.headers.length >= 2) {
-      const xNum = parseFloat(value);
-      if (Number.isFinite(xNum)) {
-        const yNum = evaluateMathExpr(element.linkedFormula, xNum);
-        if (Number.isFinite(yNum)) {
-          nextRows[rIdx][1] = String(Number(yNum.toFixed(3)));
+      if (value.trim() === '') {
+        nextRows[rIdx][1] = '';
+      } else {
+        const xNum = parseFloat(value);
+        if (Number.isFinite(xNum)) {
+          const yNum = evaluateMathExpr(element.linkedFormula, xNum);
+          nextRows[rIdx][1] = Number.isFinite(yNum) ? String(Number(yNum.toFixed(3))) : '';
         }
       }
     }

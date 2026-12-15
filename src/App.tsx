@@ -321,8 +321,12 @@ export default function App() {
       setUser(u);
       setAuthReady(true);
       if (u) {
-        await ensureTeacherProfile(u);
-        await refreshLibraries(u);
+        try {
+          await ensureTeacherProfile(u);
+          await refreshLibraries(u);
+        } catch (err) {
+          console.error('Teacher profile / library init failed:', err);
+        }
       } else {
         setSharedDecks([]);
         setPersonalDecks([]);
@@ -339,23 +343,32 @@ export default function App() {
       // ignore storage quota errors on large PDFs
     }
 
+    if (autoSaveTimerRef.current) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+
     if (!authReady || !user || !isDirtyRef.current || deck.origin === 'cloud-link') return;
     // Automatically save edits (including forked Shared Library decks!) to Personal Library
     if (deck.origin === 'shared' || deck.origin === 'personal') {
-      if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
+      const targetDeckSnapshot = deck;
       setSyncStatus('saving');
       autoSaveTimerRef.current = window.setTimeout(async () => {
         try {
-          const saved = await saveToPersonalLibrary(user, deck);
+          const saved = await saveToPersonalLibrary(user, targetDeckSnapshot);
           isDirtyRef.current = false;
-          setDeck((prev) => ({
-            ...prev,
-            id: saved.id,
-            origin: 'personal',
-            ownerUid: saved.ownerUid,
-            sourceSharedDeckId: saved.sourceSharedDeckId,
-            sourceAuthorName: saved.sourceAuthorName,
-          }));
+          setDeck((prev) =>
+            prev.id === targetDeckSnapshot.id
+              ? {
+                  ...prev,
+                  id: saved.id,
+                  origin: 'personal',
+                  ownerUid: saved.ownerUid,
+                  sourceSharedDeckId: saved.sourceSharedDeckId,
+                  sourceAuthorName: saved.sourceAuthorName,
+                }
+              : prev,
+          );
           setSyncStatus('saved');
           refreshLibraries(user);
         } catch {
@@ -363,6 +376,13 @@ export default function App() {
         }
       }, 1800);
     }
+
+    return () => {
+      if (autoSaveTimerRef.current) {
+        window.clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+    };
   }, [deck, authReady, user, refreshLibraries]);
 
   const currentSlide = deck.slides[Math.min(currentSlideIdx, deck.slides.length - 1)];
@@ -401,6 +421,7 @@ export default function App() {
     setRedoStack((r) => [...r, deck.slides]);
     isDirtyRef.current = true;
     setDeck((d) => ({ ...d, slides: prevSlides, updatedAtMs: Date.now() }));
+    setCurrentSlideIdx((i) => Math.max(0, Math.min(i, prevSlides.length - 1)));
   };
 
   const handleRedo = () => {
@@ -410,10 +431,13 @@ export default function App() {
     setUndoStack((u) => [...u, deck.slides]);
     isDirtyRef.current = true;
     setDeck((d) => ({ ...d, slides: nextSlides, updatedAtMs: Date.now() }));
+    setCurrentSlideIdx((i) => Math.max(0, Math.min(i, nextSlides.length - 1)));
   };
 
   const addSlide = () => {
     isDirtyRef.current = true;
+    setUndoStack((u) => [...u.slice(-24), deck.slides]);
+    setRedoStack([]);
     const newSlide: Slide = {
       id: createId('slide'),
       order: deck.slides.length,
@@ -434,6 +458,8 @@ export default function App() {
 
   const duplicateSlide = () => {
     isDirtyRef.current = true;
+    setUndoStack((u) => [...u.slice(-24), deck.slides]);
+    setRedoStack([]);
     const copy: Slide = {
       ...JSON.parse(JSON.stringify(currentSlide)),
       id: createId('slide'),
@@ -452,11 +478,14 @@ export default function App() {
   const deleteCurrentSlide = () => {
     if (deck.slides.length <= 1) return;
     isDirtyRef.current = true;
+    setUndoStack((u) => [...u.slice(-24), deck.slides]);
+    setRedoStack([]);
     const nextSlides = deck.slides
       .filter((_, idx) => idx !== currentSlideIdx)
       .map((s, i) => ({ ...s, order: i }));
     setDeck((prev) => ({ ...prev, slides: nextSlides, updatedAtMs: Date.now() }));
     setCurrentSlideIdx(Math.max(0, currentSlideIdx - 1));
+    setSelectedElementId(null);
   };
 
   const reorderSlide = useCallback(
@@ -786,9 +815,13 @@ export default function App() {
 
   const handlePublishShared = async () => {
     if (!user) return;
-    const meta = await publishToSharedLibrary(user, deck);
-    await refreshLibraries(user);
-    showToast(`Published "${meta.title}" to Shared Department Library.`);
+    try {
+      const meta = await publishToSharedLibrary(user, deck);
+      await refreshLibraries(user);
+      showToast(`Published "${meta.title}" to Shared Department Library.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to publish to Shared Library.');
+    }
   };
 
   const handlePdfImport = async (file: File, mode: 'append' | 'replace' = 'append') => {
@@ -855,6 +888,26 @@ export default function App() {
       y: scaledH + 40 <= ch ? Math.max(16, (ch - scaledH) / 2) : 16,
     });
   }, [currentSlide.canvasHeight]);
+
+  const zoomByFactor = useCallback(
+    (factor: number) => {
+      const el = mainRef.current;
+      setViewport((v) => {
+        const nextScale = Math.max(0.35, Math.min(3.0, Number((v.scale * factor).toFixed(3))));
+        if (!el) return { ...v, scale: nextScale };
+        const cx = el.clientWidth / 2;
+        const cy = el.clientHeight / 2;
+        const worldX = (cx - v.x) / v.scale;
+        const worldY = (cy - v.y) / v.scale;
+        return {
+          scale: nextScale,
+          x: cx - worldX * nextScale,
+          y: cy - worldY * nextScale,
+        };
+      });
+    },
+    [],
+  );
 
   const handleImageSlideImport = (file: File) => {
     const reader = new FileReader();
@@ -1477,9 +1530,7 @@ export default function App() {
             <div className="flex items-center border border-slate-300 bg-white rounded-xl text-sm">
               <button
                 type="button"
-                onClick={() =>
-                  setViewport((v) => ({ ...v, scale: Math.max(0.3, v.scale * 0.85) }))
-                }
+                onClick={() => zoomByFactor(0.85)}
                 className="p-2 hover:bg-slate-100 rounded-l-xl"
                 title="Zoom Out"
               >
@@ -1495,9 +1546,7 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() =>
-                  setViewport((v) => ({ ...v, scale: Math.min(3.5, v.scale * 1.15) }))
-                }
+                onClick={() => zoomByFactor(1.15)}
                 className="p-2 hover:bg-slate-100 rounded-r-xl"
                 title="Zoom In"
               >
@@ -1546,7 +1595,7 @@ export default function App() {
       <div className="flex-1 relative flex min-h-0 overflow-hidden">
         {/* Left Drawing Toolbar (Available in BOTH Edit Mode and Present Mode!) */}
         {!isReadOnlyLink && (
-          <aside className="w-[84px] bg-white border-r border-slate-200 flex flex-col items-center py-2 gap-1 z-30 shrink-0">
+          <aside className="w-[82px] bg-white border-r border-slate-200 flex flex-col items-center py-1.5 gap-0.5 z-30 shrink-0">
             <ToolButton
               active={toolMode === 'select' && !mathSelectMode}
               onClick={() => {
@@ -2209,7 +2258,7 @@ export default function App() {
 
           {/* Present Mode Floating Classroom Bar (Smart-Board Sized with Full Tools, Undo/Redo, Fit Width) */}
           {presentMode && (
-            <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-40 bg-slate-900 text-white border border-slate-700 rounded-2xl shadow-2xl px-4 py-2.5 flex items-center gap-2 max-w-[96vw]">
+            <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-40 bg-slate-900 text-white border border-slate-700 rounded-2xl shadow-2xl px-4 py-2.5 flex flex-wrap items-center justify-center gap-2 max-w-[96vw]">
               <button
                 type="button"
                 disabled={currentSlideIdx === 0}
@@ -2889,29 +2938,46 @@ export default function App() {
           onClose={() => setShowLibraryModal(false)}
           onSignIn={handleSignIn}
           onSignOut={async () => {
-            await signOutTeacher();
-            showToast('Signed out');
+            try {
+              await signOutTeacher();
+              showToast('Signed out');
+            } catch (err) {
+              showToast(err instanceof Error ? err.message : 'Sign-out failed.');
+            }
           }}
           onOpenSharedDeck={handleOpenSharedDeck}
           onOpenPersonalDeck={handleOpenPersonalDeck}
           onSavePersonalCopy={handleSavePersonalNow}
           onPublishToShared={handlePublishShared}
           onDeleteDeck={async (col, id) => {
-            await deleteDeckFromCloud(col, id);
-            if (user) await refreshLibraries(user);
-            showToast('Deleted presentation.');
+            try {
+              await deleteDeckFromCloud(col, id);
+              if (user) await refreshLibraries(user);
+              showToast('Deleted presentation.');
+            } catch (err) {
+              showToast(err instanceof Error ? err.message : 'Could not delete presentation.');
+            }
           }}
           onCreateCloudLink={async () => {
             if (!user) return null;
-            const url = await createShareableCloudLink(user, deck);
-            showToast('Created shareable cloud link.');
-            return url;
+            try {
+              const url = await createShareableCloudLink(user, deck);
+              showToast('Created shareable cloud link.');
+              return url;
+            } catch (err) {
+              showToast(err instanceof Error ? err.message : 'Could not create cloud link.');
+              return null;
+            }
           }}
           onSeedStarterLessons={async () => {
             if (!user) return;
-            await seedStarterSharedLessons(user);
-            await refreshLibraries(user);
-            showToast('Added 3 starter high school math lessons to Shared Library.');
+            try {
+              await seedStarterSharedLessons(user);
+              await refreshLibraries(user);
+              showToast('Added 3 starter high school math lessons to Shared Library.');
+            } catch (err) {
+              showToast(err instanceof Error ? err.message : 'Could not add starter lessons.');
+            }
           }}
           onNewBlankDeck={() => {
             isDirtyRef.current = false;

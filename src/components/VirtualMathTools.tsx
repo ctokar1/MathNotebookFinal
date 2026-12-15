@@ -58,10 +58,10 @@ export function VirtualMathTools({
         const vx = d.origX + 150;
         const vy = d.origY + 150;
         const rawRad = Math.atan2(vy - e.clientY, e.clientX - vx);
-        let deg = (rawRad * 180) / Math.PI + d.origAngle;
+        let deg = (((rawRad * 180) / Math.PI + d.origAngle) % 360 + 360) % 360;
         // Protractor measures 0 (right) to 180 (left)
-        if (deg < 0) deg = 0;
-        if (deg > 180) deg = 180;
+        if (deg > 180 && deg < 270) deg = 180;
+        else if (deg >= 270) deg = 0;
         setProtPos((p) => ({ ...p, measureDeg: Math.round(deg) }));
       }
     } else if (d.target === 'compass') {

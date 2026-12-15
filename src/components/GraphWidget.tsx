@@ -13,9 +13,7 @@ const CURVE_COLORS = ['#1D4ED8', '#059669', '#DC2626', '#D97706', '#0284C7'];
 
 export function GraphWidget({ element, onUpdate, interactive }: GraphWidgetProps) {
   const [newExpr, setNewExpr] = useState('');
-  const [tangentEnabled, setTangentEnabled] = useState(
-    element.showTangentAt !== null && element.showTangentAt !== undefined,
-  );
+  const tangentEnabled = element.showTangentAt !== null && element.showTangentAt !== undefined;
   const tangentX = element.showTangentAt ?? 1;
 
   const svgW = 420;
@@ -38,17 +36,24 @@ export function GraphWidget({ element, onUpdate, interactive }: GraphWidgetProps
   }, [element.xMin, element.xMax, element.yMin, element.yMax]);
 
   const paths = useMemo(() => {
+    const ySpan = Math.max(1e-6, element.yMax - element.yMin);
+    const clipMargin = Math.max(10, ySpan * 2.5);
     return element.functions.map((fn) => {
       if (!fn.visible) return { id: fn.id, color: fn.color, d: '' };
-      const samples = 180;
+      const samples = 220;
       let d = '';
       let penDown = false;
+      let prevVy: number | null = null;
       for (let i = 0; i <= samples; i++) {
         const vx = element.xMin + ((element.xMax - element.xMin) * i) / samples;
         const vy = evaluateMathExpr(fn.expr, vx);
-        if (!Number.isFinite(vy) || vy < element.yMin - 20 || vy > element.yMax + 20) {
+        if (!Number.isFinite(vy) || vy < element.yMin - clipMargin || vy > element.yMax + clipMargin) {
           penDown = false;
+          prevVy = null;
           continue;
+        }
+        if (prevVy !== null && Math.abs(vy - prevVy) > ySpan * 1.5) {
+          penDown = false;
         }
         const px = mapX(vx);
         const py = mapY(vy);
@@ -58,6 +63,7 @@ export function GraphWidget({ element, onUpdate, interactive }: GraphWidgetProps
         } else {
           d += `L ${px.toFixed(1)} ${py.toFixed(1)} `;
         }
+        prevVy = vy;
       }
       return { id: fn.id, color: fn.color, d };
     });
@@ -116,7 +122,6 @@ export function GraphWidget({ element, onUpdate, interactive }: GraphWidgetProps
             type="button"
             onClick={() => {
               const next = !tangentEnabled;
-              setTangentEnabled(next);
               onUpdate({ showTangentAt: next ? tangentX : null });
             }}
             className={`px-2 py-0.5 rounded font-medium transition-colors ${

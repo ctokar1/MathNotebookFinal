@@ -133,6 +133,7 @@ export function WhiteboardCanvas({
   const laserStrokesRef = useRef<Stroke[]>([]);
   const [circleCandidate, setCircleCandidate] = useState<CircleEraseCandidate | null>(null);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
+  const hasPushedTextUndoRef = useRef<string | null>(null);
   const [spacePressed, setSpacePressed] = useState(false);
   const hasAutoFitRef = useRef(false);
 
@@ -165,6 +166,7 @@ export function WhiteboardCanvas({
 
   // Focus textarea reliably whenever editingTextId activates
   useEffect(() => {
+    hasPushedTextUndoRef.current = null;
     if (!editingTextId) return;
     const raf = requestAnimationFrame(() => {
       const ta = editingTextareaRef.current;
@@ -510,6 +512,16 @@ export function WhiteboardCanvas({
   }, [redrawCanvas]);
 
   useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const ro = new ResizeObserver(() => {
+      redrawCanvas();
+    });
+    ro.observe(container);
+    return () => ro.disconnect();
+  }, [redrawCanvas]);
+
+  useEffect(() => {
     const id = window.setInterval(() => {
       if (laserStrokesRef.current.length > 0) {
         redrawCanvas();
@@ -559,6 +571,7 @@ export function WhiteboardCanvas({
   const handlePointerDown = (e: React.PointerEvent) => {
     onStartCanvasInteraction?.();
     if (readOnly) {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
       panDragRef.current = { startX: e.clientX, startY: e.clientY, origVp: { ...viewport } };
       return;
     }
@@ -600,6 +613,7 @@ export function WhiteboardCanvas({
           : toolMode;
 
     if (spacePressed || (!mathSelectMode && effectiveTool === 'pan') || e.button === 1) {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
       panDragRef.current = { startX: e.clientX, startY: e.clientY, origVp: { ...viewport } };
       return;
     }
@@ -1186,7 +1200,8 @@ export function WhiteboardCanvas({
             (toolMode === 'select' ||
               (toolMode === 'text' && el.kind === 'text') ||
               (readOnly &&
-                (el.kind === 'sorting' ||
+                (el.kind === 'equation' ||
+                  el.kind === 'sorting' ||
                   el.kind === 'reveal' ||
                   el.kind === 'model3d' ||
                   el.kind === 'graph' ||
@@ -1274,11 +1289,16 @@ export function WhiteboardCanvas({
                           setEditingTextId(null);
                         }
                       }}
-                      onChange={(e) => updateElement(el.id, { text: e.target.value }, false)}
+                      onChange={(e) => {
+                        const shouldPush = hasPushedTextUndoRef.current !== el.id;
+                        if (shouldPush) hasPushedTextUndoRef.current = el.id;
+                        updateElement(el.id, { text: e.target.value }, shouldPush);
+                      }}
                       onBlur={() => {
                         if (el.text.trim() === '') {
                           deleteElement(el.id);
                         }
+                        hasPushedTextUndoRef.current = null;
                         setEditingTextId(null);
                       }}
                       style={{
@@ -2245,9 +2265,36 @@ function drawShapePreview(
     ctx.lineTo(rx + rw / 2, ry + rh);
     ctx.stroke();
   } else {
-    ctx.moveTo(x, y);
-    ctx.lineTo(x + w, y + h);
+    const x1 = x;
+    const y1 = y;
+    const x2 = x + w;
+    const y2 = y + h;
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
     ctx.stroke();
+
+    if (kind === 'arrow' || kind === 'double-arrow') {
+      const headLen = Math.max(10, size * 3);
+      const angle = Math.atan2(y2 - y1, x2 - x1);
+      ctx.setLineDash([]);
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(x2, y2);
+      ctx.lineTo(x2 - headLen * Math.cos(angle - Math.PI / 6), y2 - headLen * Math.sin(angle - Math.PI / 6));
+      ctx.lineTo(x2 - headLen * Math.cos(angle + Math.PI / 6), y2 - headLen * Math.sin(angle + Math.PI / 6));
+      ctx.closePath();
+      ctx.fill();
+
+      if (kind === 'double-arrow') {
+        const rev = angle + Math.PI;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x1 - headLen * Math.cos(rev - Math.PI / 6), y1 - headLen * Math.sin(rev - Math.PI / 6));
+        ctx.lineTo(x1 - headLen * Math.cos(rev + Math.PI / 6), y1 - headLen * Math.sin(rev + Math.PI / 6));
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
   }
   ctx.restore();
 }

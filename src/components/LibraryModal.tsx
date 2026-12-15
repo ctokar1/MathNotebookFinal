@@ -436,6 +436,7 @@ export function LibraryModal({
                           onImportImageSlide(f);
                           onClose();
                         }
+                        e.target.value = '';
                       }}
                     />
                   </label>
@@ -452,6 +453,7 @@ export function LibraryModal({
                           onImportJson(f);
                           onClose();
                         }
+                        e.target.value = '';
                       }}
                     />
                   </label>

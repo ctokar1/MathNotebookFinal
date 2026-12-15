@@ -97,11 +97,11 @@ export function evaluateMathExpr(rawExpr: string, xVal: number): number {
     expr = expr.replace(/\|([^|]+)\|/g, 'abs($1)');
   }
 
-  // Insert implicit multiplication: 2x -> 2*x, 2(x+1) -> 2*(x+1), )x -> )*x, )( -> )*(, x( -> x*(
+  // Insert implicit multiplication: 2x -> 2*x, 2sqrt(x) -> 2*sqrt(x), 2(x+1) -> 2*(x+1), )x -> )*x, )( -> )*(, x( -> x*(
   expr = expr
-    .replace(/(\d)(x|pi|e|\()/gi, '$1*$2')
+    .replace(/(\d)(x|pi|e|sin|cos|tan|abs|sqrt|ln|log|exp|floor|ceil|\()/gi, '$1*$2')
     .replace(/(x|\))(\d)/gi, '$1*$2')
-    .replace(/\)(x|pi|e|\()/gi, ')*$1')
+    .replace(/\)(x|pi|e|sin|cos|tan|abs|sqrt|ln|log|exp|floor|ceil|\()/gi, ')*$1')
     .replace(/(\b[x]\b)(\()/gi, '$1*$2');
 
   let pos = 0;

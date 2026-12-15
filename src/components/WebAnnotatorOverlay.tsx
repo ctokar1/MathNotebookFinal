@@ -11,7 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Stroke } from '../types/board';
-import { createId } from '../lib/mathUtils';
+import { createId, splitStrokeByEraser } from '../lib/mathUtils';
 
 interface WebAnnotatorOverlayProps {
   onClose: () => void;
@@ -56,6 +56,9 @@ export function WebAnnotatorOverlay({
   const streamRef = useRef<MediaStream | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const activePtsRef = useRef<{ x: number; y: number }[] | null>(null);
+  const isPointerDownRef = useRef(false);
+  const strokesRef = useRef<Stroke[]>([]);
+  strokesRef.current = strokes;
 
   useEffect(() => {
     return () => {
@@ -93,6 +96,16 @@ export function WebAnnotatorOverlay({
   useEffect(() => {
     redrawOverlay(strokes);
   }, [strokes]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ro = new ResizeObserver(() => {
+      redrawOverlay(strokesRef.current);
+    });
+    ro.observe(canvas);
+    return () => ro.disconnect();
+  }, []);
 
   const startScreenShare = async () => {
     setScreenError(null);
@@ -137,7 +150,11 @@ export function WebAnnotatorOverlay({
       const dw = vw * scale;
       const dh = vh * scale;
       ctx.drawImage(videoRef.current, (1280 - dw) / 2, (720 - dh) / 2, dw, dh);
-      ctx.drawImage(inkCanvas, 0, 0, 1280, 720);
+
+      const inkScale = Math.min(1280 / Math.max(inkCanvas.width, 1), 720 / Math.max(inkCanvas.height, 1));
+      const idw = inkCanvas.width * inkScale;
+      const idh = inkCanvas.height * inkScale;
+      ctx.drawImage(inkCanvas, (1280 - idw) / 2, (720 - idh) / 2, idw, idh);
 
       const dataUrl = out.toDataURL('image/jpeg', 0.85);
       onCaptureToSlide(dataUrl, 'Annotated App Capture');
@@ -414,26 +431,27 @@ export function WebAnnotatorOverlay({
             ref={canvasRef}
             onPointerDown={(e) => {
               if (interactionMode !== 'annotate') return;
+              isPointerDownRef.current = true;
               (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
               const rect = e.currentTarget.getBoundingClientRect();
               const x = e.clientX - rect.left;
               const y = e.clientY - rect.top;
               if (erasing) {
                 setStrokes((prev) =>
-                  prev.filter((s) => !s.points.some((p) => Math.hypot(p.x - x, p.y - y) < 20)),
+                  prev.flatMap((s) => splitStrokeByEraser(s, x, y, 18).strokes),
                 );
                 return;
               }
               activePtsRef.current = [{ x, y }];
             }}
             onPointerMove={(e) => {
-              if (interactionMode !== 'annotate') return;
+              if (interactionMode !== 'annotate' || !isPointerDownRef.current) return;
               const rect = e.currentTarget.getBoundingClientRect();
               const x = e.clientX - rect.left;
               const y = e.clientY - rect.top;
-              if (erasing && e.buttons === 1) {
+              if (erasing) {
                 setStrokes((prev) =>
-                  prev.filter((s) => !s.points.some((p) => Math.hypot(p.x - x, p.y - y) < 20)),
+                  prev.flatMap((s) => splitStrokeByEraser(s, x, y, 18).strokes),
                 );
                 return;
               }
@@ -452,6 +470,7 @@ export function WebAnnotatorOverlay({
               }
             }}
             onPointerUp={() => {
+              isPointerDownRef.current = false;
               if (!activePtsRef.current || activePtsRef.current.length < 2) {
                 activePtsRef.current = null;
                 return;
@@ -470,6 +489,10 @@ export function WebAnnotatorOverlay({
                   createdAt: Date.now(),
                 },
               ]);
+            }}
+            onPointerCancel={() => {
+              isPointerDownRef.current = false;
+              activePtsRef.current = null;
             }}
             className={`board-surface absolute inset-0 w-full h-full z-10 ${
               interactionMode === 'annotate'
