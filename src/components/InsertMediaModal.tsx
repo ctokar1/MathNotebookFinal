@@ -111,19 +111,19 @@ export function InsertMediaModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
-      <div className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[88vh]">
-        <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-slate-900">
+    <div className="fixed inset-0 z-50 bg-slate-950/60 dark:bg-slate-950/80 flex items-center justify-center p-4">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[88vh]">
+        <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
             Insert Math Tool or Interactive Activity
           </h3>
-          <button type="button" onClick={onClose} className="p-1 text-slate-400 hover:text-slate-700">
+          <button type="button" onClick={onClose} className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200">
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Category Tabs */}
-        <div className="px-5 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap gap-1.5">
+        <div className="px-5 py-2.5 bg-slate-50 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800 flex flex-wrap gap-1.5">
           {(
             [
               { id: 'equation', label: 'Equation & Symbols', icon: Calculator },
@@ -144,7 +144,7 @@ export function InsertMediaModal({
                 className={`px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 ${
                   tab === item.id
                     ? 'bg-blue-700 text-white'
-                    : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+                    : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
@@ -157,25 +157,25 @@ export function InsertMediaModal({
         <div className="p-5 overflow-y-auto space-y-4">
           {tab === 'equation' && (
             <div className="space-y-3">
-              <label className="block text-xs font-medium text-slate-700">
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-200">
                 LaTeX or Math Expression
                 <input
                   value={eqText}
                   onChange={(e) => setEqText(e.target.value)}
-                  className="mt-1 w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono-math"
+                  className="mt-1 w-full bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-sm font-mono-math"
                 />
               </label>
               <div className="space-y-2">
                 {MATH_SYMBOL_GROUPS.map((g) => (
                   <div key={g.group}>
-                    <div className="text-[11px] font-medium text-slate-500 mb-1">{g.group}</div>
+                    <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">{g.group}</div>
                     <div className="flex flex-wrap gap-1">
                       {g.items.map((sym) => (
                         <button
                           key={sym.label}
                           type="button"
                           onClick={() => setEqText((p) => p + sym.insert)}
-                          className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 rounded text-xs font-mono-math text-slate-800"
+                          className="px-2.5 py-1 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded text-xs font-mono-math text-slate-800 dark:text-slate-200"
                         >
                           {sym.label}
                         </button>
@@ -210,20 +210,20 @@ export function InsertMediaModal({
 
           {tab === 'graph' && (
             <div className="space-y-3">
-              <label className="block text-xs font-medium text-slate-700">
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-200">
                 Graph Title
                 <input
                   value={graphTitle}
                   onChange={(e) => setGraphTitle(e.target.value)}
-                  className="mt-1 w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-sm"
                 />
               </label>
-              <label className="block text-xs font-medium text-slate-700">
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-200">
                 Initial Function f(x)
                 <input
                   value={graphExpr}
                   onChange={(e) => setGraphExpr(e.target.value)}
-                  className="mt-1 w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono-math"
+                  className="mt-1 w-full bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-sm font-mono-math"
                 />
               </label>
               <button
@@ -262,20 +262,20 @@ export function InsertMediaModal({
 
           {tab === 'table' && (
             <div className="space-y-3">
-              <label className="block text-xs font-medium text-slate-700">
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-200">
                 Table Title
                 <input
                   value={tableTitle}
                   onChange={(e) => setTableTitle(e.target.value)}
-                  className="mt-1 w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-sm"
                 />
               </label>
-              <label className="block text-xs font-medium text-slate-700">
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-200">
                 Optional Linked Formula y = f(x) (auto-computes y when x changes)
                 <input
                   value={tableFormula}
                   onChange={(e) => setTableFormula(e.target.value)}
-                  className="mt-1 w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono-math"
+                  className="mt-1 w-full bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-sm font-mono-math"
                 />
               </label>
               <button
@@ -314,20 +314,20 @@ export function InsertMediaModal({
 
           {tab === 'model3d' && (
             <div className="space-y-3">
-              <label className="block text-xs font-medium text-slate-700">
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-200">
                 3D Model Title
                 <input
                   value={modelTitle}
                   onChange={(e) => setModelTitle(e.target.value)}
-                  className="mt-1 w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-sm"
                 />
               </label>
-              <label className="block text-xs font-medium text-slate-700">
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-200">
                 Geometry Preset
                 <select
                   value={modelKind}
                   onChange={(e) => setModelKind(e.target.value as Model3DKind)}
-                  className="mt-1 w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+                  className="mt-1 w-full bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-sm"
                 >
                   <option value="conic-sections">Double Cone & Cutting Plane (Conic Sections)</option>
                   <option value="tetrahedron">Tetrahedron (4 Faces)</option>
@@ -365,33 +365,33 @@ export function InsertMediaModal({
 
           {tab === 'sorting' && (
             <div className="space-y-3">
-              <label className="block text-xs font-medium text-slate-700">
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-200">
                 Activity Title
                 <input
                   value={sortTitle}
                   onChange={(e) => setSortTitle(e.target.value)}
-                  className="mt-1 w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-sm"
                 />
               </label>
-              <label className="block text-xs font-medium text-slate-700">
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-200">
                 Categories (comma separated)
                 <input
                   value={sortCats}
                   onChange={(e) => setSortCats(e.target.value)}
-                  className="mt-1 w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-sm"
                 />
               </label>
-              <label className="block text-xs font-medium text-slate-700">
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-200">
                 Cards (one per line: Card Label | Correct Category)
                 <textarea
                   rows={5}
                   value={sortItemsRaw}
                   onChange={(e) => setSortItemsRaw(e.target.value)}
-                  className="mt-1 w-full border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono-math"
+                  className="mt-1 w-full bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-xs font-mono-math"
                 />
               </label>
               {sortError && (
-                <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                <div className="text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 rounded-lg px-3 py-2">
                   {sortError}
                 </div>
               )}
@@ -438,20 +438,20 @@ export function InsertMediaModal({
 
           {tab === 'reveal' && (
             <div className="space-y-3">
-              <label className="block text-xs font-medium text-slate-700">
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-200">
                 Question / Prompt
                 <input
                   value={revPrompt}
                   onChange={(e) => setRevPrompt(e.target.value)}
-                  className="mt-1 w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                  className="mt-1 w-full bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-sm"
                 />
               </label>
-              <label className="block text-xs font-medium text-slate-700">
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-200">
                 Hidden Answer (LaTeX or Text)
                 <input
                   value={revAnswer}
                   onChange={(e) => setRevAnswer(e.target.value)}
-                  className="mt-1 w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono-math"
+                  className="mt-1 w-full bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-sm font-mono-math"
                 />
               </label>
               <button
@@ -482,9 +482,9 @@ export function InsertMediaModal({
           {tab === 'media' && (
             <div className="space-y-5">
               {/* Video */}
-              <div className="border border-slate-200 rounded-xl p-4 space-y-2.5">
-                <div className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
-                  <Film className="w-4 h-4 text-blue-700" />
+              <div className="border border-slate-200 dark:border-slate-700 rounded-xl p-4 space-y-2.5">
+                <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                  <Film className="w-4 h-4 text-blue-700 dark:text-blue-400" />
                   Embed Video (YouTube, Vimeo, or MP4)
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -492,13 +492,13 @@ export function InsertMediaModal({
                     value={videoTitle}
                     onChange={(e) => setVideoTitle(e.target.value)}
                     placeholder="Video title"
-                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
+                    className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs"
                   />
                   <input
                     value={videoUrl}
                     onChange={(e) => setVideoUrl(e.target.value)}
                     placeholder="https://youtube.com/watch?v=..."
-                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono-math"
+                    className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono-math"
                   />
                 </div>
                 <button
@@ -516,22 +516,22 @@ export function InsertMediaModal({
                     });
                     onClose();
                   }}
-                  className="px-4 py-1.5 bg-slate-900 text-white text-xs font-medium rounded-lg hover:bg-slate-800"
+                  className="px-4 py-1.5 bg-slate-900 dark:bg-blue-700 text-white text-xs font-medium rounded-lg hover:bg-slate-800 dark:hover:bg-blue-600"
                 >
                   Insert Video Player
                 </button>
               </div>
 
               {/* Audio Clip */}
-              <div className="border border-slate-200 rounded-xl p-4 space-y-2.5">
-                <div className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
-                  <Volume2 className="w-4 h-4 text-emerald-700" />
+              <div className="border border-slate-200 dark:border-slate-700 rounded-xl p-4 space-y-2.5">
+                <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                  <Volume2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
                   Audio Clip (Record Voice Note or Upload Audio)
                 </div>
                 <input
                   value={audioTitle}
                   onChange={(e) => setAudioTitle(e.target.value)}
-                  className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
+                  className="w-full bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs"
                 />
                 <div className="flex flex-wrap items-center gap-2">
                   <button
@@ -546,7 +546,7 @@ export function InsertMediaModal({
                     {recording ? <Square className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
                     {recording ? 'Stop Recording' : 'Record Voice Memo'}
                   </button>
-                  <label className="px-3 py-1.5 border border-slate-300 rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer inline-flex items-center gap-1.5">
+                  <label className="px-3 py-1.5 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer inline-flex items-center gap-1.5">
                     <Upload className="w-3.5 h-3.5" />
                     Upload MP3/WAV
                     <input
@@ -564,7 +564,7 @@ export function InsertMediaModal({
                   </label>
                 </div>
                 {audioError && (
-                  <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">
+                  <p className="text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 rounded-lg px-2.5 py-1.5">
                     {audioError}
                   </p>
                 )}
@@ -595,21 +595,21 @@ export function InsertMediaModal({
               </div>
 
               {/* Embedded Interactive Web Page */}
-              <div className="border border-slate-200 rounded-xl p-4 space-y-2.5">
-                <div className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
-                  <Globe className="w-4 h-4 text-sky-700" />
+              <div className="border border-slate-200 dark:border-slate-700 rounded-xl p-4 space-y-2.5">
+                <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                  <Globe className="w-4 h-4 text-sky-700 dark:text-sky-400" />
                   Embed Interactive Web Simulation / Calculator
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
                     value={webTitle}
                     onChange={(e) => setWebTitle(e.target.value)}
-                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
+                    className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs"
                   />
                   <input
                     value={webUrl}
                     onChange={(e) => setWebUrl(e.target.value)}
-                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono-math"
+                    className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono-math"
                   />
                 </div>
                 <button
@@ -627,7 +627,7 @@ export function InsertMediaModal({
                     });
                     onClose();
                   }}
-                  className="px-4 py-1.5 bg-slate-900 text-white text-xs font-medium rounded-lg hover:bg-slate-800"
+                  className="px-4 py-1.5 bg-slate-900 dark:bg-blue-700 text-white text-xs font-medium rounded-lg hover:bg-slate-800 dark:hover:bg-blue-600"
                 >
                   Insert Interactive Web Frame
                 </button>

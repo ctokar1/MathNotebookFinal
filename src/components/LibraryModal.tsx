@@ -85,15 +85,15 @@ export function LibraryModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
-      <div className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-4xl max-h-[88vh] flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-slate-950/60 dark:bg-slate-950/80 flex items-center justify-center p-4">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl w-full max-w-4xl max-h-[88vh] flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
+        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
           <div>
-            <h2 className="text-lg font-semibold text-slate-900">
+            <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
               Teacher Presentation Library & Export
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               Access shared department lessons and automatically save classroom edits to your personal library.
             </p>
           </div>
@@ -101,13 +101,13 @@ export function LibraryModal({
             {user ? (
               <div className="flex items-center gap-2.5 text-xs">
                 <div className="text-right">
-                  <div className="font-semibold text-slate-900">{user.displayName || 'Teacher'}</div>
-                  <div className="text-slate-500">{user.email}</div>
+                  <div className="font-semibold text-slate-900 dark:text-slate-100">{user.displayName || 'Teacher'}</div>
+                  <div className="text-slate-500 dark:text-slate-400">{user.email}</div>
                 </div>
                 <button
                   type="button"
                   onClick={onSignOut}
-                  className="px-2.5 py-1.5 border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-100 inline-flex items-center gap-1"
+                  className="px-2.5 py-1.5 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   Sign out
@@ -126,7 +126,7 @@ export function LibraryModal({
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg"
+              className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg"
             >
               <X className="w-5 h-5" />
             </button>
@@ -134,15 +134,15 @@ export function LibraryModal({
         </div>
 
         {/* Navigation Tabs */}
-        <div className="px-6 pt-3 pb-2 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50">
-          <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
+        <div className="px-6 pt-3 pb-2 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 bg-slate-50 dark:bg-slate-800/50">
+          <div className="flex items-center gap-1 p-1 bg-slate-200/70 dark:bg-slate-800 rounded-lg">
             <button
               type="button"
               onClick={() => setTab('shared')}
               className={`px-3.5 py-1.5 text-xs font-medium rounded-md inline-flex items-center gap-1.5 transition-colors ${
                 tab === 'shared'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               <Users className="w-3.5 h-3.5" />
@@ -153,8 +153,8 @@ export function LibraryModal({
               onClick={() => setTab('personal')}
               className={`px-3.5 py-1.5 text-xs font-medium rounded-md inline-flex items-center gap-1.5 transition-colors ${
                 tab === 'personal'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               <FolderOpen className="w-3.5 h-3.5" />
@@ -165,8 +165,8 @@ export function LibraryModal({
               onClick={() => setTab('import-export')}
               className={`px-3.5 py-1.5 text-xs font-medium rounded-md inline-flex items-center gap-1.5 transition-colors ${
                 tab === 'import-export'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               <Share2 className="w-3.5 h-3.5" />
@@ -181,7 +181,7 @@ export function LibraryModal({
                 onNewBlankDeck();
                 onClose();
               }}
-              className="px-3 py-1.5 border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-medium rounded-lg inline-flex items-center gap-1.5"
+              className="px-3 py-1.5 border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-medium rounded-lg inline-flex items-center gap-1.5"
             >
               <Plus className="w-3.5 h-3.5" />
               New Blank Lesson
@@ -202,11 +202,11 @@ export function LibraryModal({
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-6">
           {(tab === 'shared' || tab === 'personal') && !user && (
-            <div className="border border-slate-200 rounded-xl p-8 text-center bg-slate-50">
-              <h3 className="text-base font-semibold text-slate-900">
+            <div className="border border-slate-200 dark:border-slate-700 rounded-xl p-8 text-center bg-slate-50 dark:bg-slate-800/50">
+              <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
                 Sign in with your Teacher Google Account
               </h3>
-              <p className="text-sm text-slate-600 max-w-md mx-auto mt-1.5 mb-5">
+              <p className="text-sm text-slate-600 dark:text-slate-300 max-w-md mx-auto mt-1.5 mb-5">
                 Teachers such as <span className="font-mono-math">c_tokar@chuh.org</span> and{' '}
                 <span className="font-mono-math">ky_baker@chuh.org</span> can sign in with Google to share master math presentations and keep private annotated copies in their own personal library.
               </p>
@@ -224,24 +224,24 @@ export function LibraryModal({
           {tab === 'shared' && user && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <p className="text-xs text-slate-600">
-                  Opening a shared lesson lets you present and annotate immediately. Your classroom edits automatically save to <span className="font-semibold text-slate-900">My Personal Library</span> without altering the shared master.
+                <p className="text-xs text-slate-600 dark:text-slate-300">
+                  Opening a shared lesson lets you present and annotate immediately. Your classroom edits automatically save to <span className="font-semibold text-slate-900 dark:text-slate-100">My Personal Library</span> without altering the shared master.
                 </p>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     disabled={busyAction !== null}
                     onClick={() => handleAction('seed', onSeedStarterLessons)}
-                    className="px-3 py-1.5 border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-medium rounded-lg inline-flex items-center gap-1.5"
+                    className="px-3 py-1.5 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-medium rounded-lg inline-flex items-center gap-1.5"
                   >
-                    <Sparkles className="w-3.5 h-3.5 text-sky-600" />
+                    <Sparkles className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
                     {busyAction === 'seed' ? 'Adding...' : 'Add Sample Math Decks'}
                   </button>
                   <button
                     type="button"
                     disabled={busyAction !== null}
                     onClick={() => handleAction('publish', onPublishToShared)}
-                    className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1.5"
+                    className="px-3 py-1.5 bg-slate-900 dark:bg-blue-700 hover:bg-slate-800 dark:hover:bg-blue-600 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1.5"
                   >
                     <Globe className="w-3.5 h-3.5" />
                     {busyAction === 'publish' ? 'Publishing...' : 'Publish Current Deck'}
@@ -250,10 +250,10 @@ export function LibraryModal({
               </div>
 
               {loading ? (
-                <div className="py-12 text-center text-sm text-slate-500">Loading shared lessons...</div>
+                <div className="py-12 text-center text-sm text-slate-500 dark:text-slate-400">Loading shared lessons...</div>
               ) : sharedDecks.length === 0 ? (
-                <div className="border border-dashed border-slate-300 rounded-xl p-8 text-center">
-                  <p className="text-sm text-slate-600 mb-3">
+                <div className="border border-dashed border-slate-300 dark:border-slate-700 rounded-xl p-8 text-center">
+                  <p className="text-sm text-slate-600 dark:text-slate-300 mb-3">
                     No presentations in the Shared Department Library yet.
                   </p>
                   <button
@@ -269,11 +269,11 @@ export function LibraryModal({
                   {sharedDecks.map((d) => (
                     <div
                       key={d.id}
-                      className="border border-slate-200 rounded-xl p-4 bg-white hover:border-blue-400 transition-colors flex flex-col justify-between gap-3"
+                      className="border border-slate-200 dark:border-slate-700 rounded-xl p-4 bg-white dark:bg-slate-800/60 hover:border-blue-400 dark:hover:border-blue-500 transition-colors flex flex-col justify-between gap-3"
                     >
                       <div>
-                        <h4 className="text-sm font-semibold text-slate-900">{d.title}</h4>
-                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+                        <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100">{d.title}</h4>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
                           <span>{d.subject}</span>
                           <span aria-hidden="true">·</span>
                           <span>{d.gradeLevel}</span>
@@ -287,7 +287,7 @@ export function LibraryModal({
                           )}
                         </div>
                       </div>
-                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-700">
                         <button
                           type="button"
                           onClick={() => {
@@ -302,7 +302,7 @@ export function LibraryModal({
                           <button
                             type="button"
                             onClick={() => handleAction(`del_${d.id}`, () => onDeleteDeck('shared_decks', d.id))}
-                            className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg"
+                            className="p-1.5 text-slate-400 hover:text-red-600 dark:hover:text-red-400 rounded-lg"
                             title="Delete shared master"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -318,15 +318,15 @@ export function LibraryModal({
 
           {tab === 'personal' && user && (
             <div className="space-y-4">
-              <p className="text-xs text-slate-600">
+              <p className="text-xs text-slate-600 dark:text-slate-300">
                 Your private workspace. Every shared presentation you teach and annotate saves here with your own ink, student examples, and edits.
               </p>
 
               {loading ? (
-                <div className="py-12 text-center text-sm text-slate-500">Loading your library...</div>
+                <div className="py-12 text-center text-sm text-slate-500 dark:text-slate-400">Loading your library...</div>
               ) : personalDecks.length === 0 ? (
-                <div className="border border-dashed border-slate-300 rounded-xl p-8 text-center">
-                  <p className="text-sm text-slate-600">
+                <div className="border border-dashed border-slate-300 dark:border-slate-700 rounded-xl p-8 text-center">
+                  <p className="text-sm text-slate-600 dark:text-slate-300">
                     Your personal library is empty. Save the current board or open a presentation from the Shared Library to create your personal copy.
                   </p>
                 </div>
@@ -335,11 +335,11 @@ export function LibraryModal({
                   {personalDecks.map((d) => (
                     <div
                       key={d.id}
-                      className="border border-slate-200 rounded-xl p-4 bg-white hover:border-blue-400 transition-colors flex flex-col justify-between gap-3"
+                      className="border border-slate-200 dark:border-slate-700 rounded-xl p-4 bg-white dark:bg-slate-800/60 hover:border-blue-400 dark:hover:border-blue-500 transition-colors flex flex-col justify-between gap-3"
                     >
                       <div>
-                        <h4 className="text-sm font-semibold text-slate-900">{d.title}</h4>
-                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+                        <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100">{d.title}</h4>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
                           <span>{d.subject}</span>
                           <span aria-hidden="true">·</span>
                           <span className="tabular-nums">{d.slideCount} slides</span>
@@ -351,21 +351,21 @@ export function LibraryModal({
                           )}
                         </div>
                       </div>
-                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-700">
                         <button
                           type="button"
                           onClick={() => {
                             onOpenPersonalDeck(d.id);
                             onClose();
                           }}
-                          className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-lg"
+                          className="px-3.5 py-1.5 bg-slate-900 dark:bg-blue-700 hover:bg-slate-800 dark:hover:bg-blue-600 text-white text-xs font-medium rounded-lg"
                         >
                           Open & Resume
                         </button>
                         <button
                           type="button"
                           onClick={() => handleAction(`del_${d.id}`, () => onDeleteDeck('personal_decks', d.id))}
-                          className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg"
+                          className="p-1.5 text-slate-400 hover:text-red-600 dark:hover:text-red-400 rounded-lg"
                           title="Delete personal copy"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -381,16 +381,16 @@ export function LibraryModal({
           {tab === 'import-export' && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               {/* Upload / Import */}
-              <div className="border border-slate-200 rounded-xl p-5 space-y-4">
-                <h3 className="text-sm font-semibold text-slate-900">
+              <div className="border border-slate-200 dark:border-slate-700 rounded-xl p-5 space-y-4">
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                   Import Files to Annotate
                 </h3>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
                   Upload a PDF handout/slide deck, an image diagram, or an editable <span className="font-mono-math">.axiom.json</span> board file.
                 </p>
                 <div className="space-y-2.5">
-                  <label className="w-full px-4 py-2.5 border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer flex items-center gap-2.5 text-xs font-medium text-slate-800">
-                    <FileUp className="w-4 h-4 text-blue-700" />
+                  <label className="w-full px-4 py-2.5 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer flex items-center gap-2.5 text-xs font-medium text-slate-800 dark:text-slate-200">
+                    <FileUp className="w-4 h-4 text-blue-700 dark:text-blue-400" />
                     <span>Append PDF Pages to Current Slideshow</span>
                     <input
                       type="file"
@@ -406,8 +406,8 @@ export function LibraryModal({
                       }}
                     />
                   </label>
-                  <label className="w-full px-4 py-2.5 border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer flex items-center gap-2.5 text-xs font-medium text-slate-800">
-                    <FileUp className="w-4 h-4 text-slate-700" />
+                  <label className="w-full px-4 py-2.5 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer flex items-center gap-2.5 text-xs font-medium text-slate-800 dark:text-slate-200">
+                    <FileUp className="w-4 h-4 text-slate-700 dark:text-slate-300" />
                     <span>Start New Slideshow from PDF</span>
                     <input
                       type="file"
@@ -423,8 +423,8 @@ export function LibraryModal({
                       }}
                     />
                   </label>
-                  <label className="w-full px-4 py-2.5 border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer flex items-center gap-2.5 text-xs font-medium text-slate-800">
-                    <ImageIcon className="w-4 h-4 text-sky-700" />
+                  <label className="w-full px-4 py-2.5 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer flex items-center gap-2.5 text-xs font-medium text-slate-800 dark:text-slate-200">
+                    <ImageIcon className="w-4 h-4 text-sky-700 dark:text-sky-400" />
                     <span>Import Slide Image (PNG / JPG)</span>
                     <input
                       type="file"
@@ -440,8 +440,8 @@ export function LibraryModal({
                       }}
                     />
                   </label>
-                  <label className="w-full px-4 py-2.5 border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer flex items-center gap-2.5 text-xs font-medium text-slate-800">
-                    <FileJson className="w-4 h-4 text-emerald-700" />
+                  <label className="w-full px-4 py-2.5 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer flex items-center gap-2.5 text-xs font-medium text-slate-800 dark:text-slate-200">
+                    <FileJson className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
                     <span>Load Editable Board File (.axiom.json)</span>
                     <input
                       type="file"
@@ -461,15 +461,15 @@ export function LibraryModal({
               </div>
 
               {/* Export & Cloud Link */}
-              <div className="border border-slate-200 rounded-xl p-5 space-y-4">
-                <h3 className="text-sm font-semibold text-slate-900">
+              <div className="border border-slate-200 dark:border-slate-700 rounded-xl p-5 space-y-4">
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                   Export & Share Class Notes ({currentDeck.slides.length} slides)
                 </h3>
                 <div className="space-y-2.5">
                   <button
                     type="button"
                     onClick={onExportPdf}
-                    className="w-full px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg flex items-center gap-2.5 text-xs font-medium"
+                    className="w-full px-4 py-2.5 bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white rounded-lg flex items-center gap-2.5 text-xs font-medium border border-transparent dark:border-slate-600"
                   >
                     <FileDown className="w-4 h-4" />
                     <span>Export Full Lesson as Multi-Page PDF</span>
@@ -477,21 +477,21 @@ export function LibraryModal({
                   <button
                     type="button"
                     onClick={onExportJson}
-                    className="w-full px-4 py-2.5 border border-slate-300 hover:bg-slate-50 text-slate-800 rounded-lg flex items-center gap-2.5 text-xs font-medium"
+                    className="w-full px-4 py-2.5 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 rounded-lg flex items-center gap-2.5 text-xs font-medium"
                   >
-                    <FileJson className="w-4 h-4 text-blue-700" />
+                    <FileJson className="w-4 h-4 text-blue-700 dark:text-blue-400" />
                     <span>Download Editable Board File (.axiom.json)</span>
                   </button>
                   <button
                     type="button"
                     onClick={onExportPng}
-                    className="w-full px-4 py-2.5 border border-slate-300 hover:bg-slate-50 text-slate-800 rounded-lg flex items-center gap-2.5 text-xs font-medium"
+                    className="w-full px-4 py-2.5 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 rounded-lg flex items-center gap-2.5 text-xs font-medium"
                   >
-                    <ImageIcon className="w-4 h-4 text-sky-700" />
+                    <ImageIcon className="w-4 h-4 text-sky-700 dark:text-sky-400" />
                     <span>Export Current Slide as PNG Image</span>
                   </button>
 
-                  <div className="pt-2 border-t border-slate-200">
+                  <div className="pt-2 border-t border-slate-200 dark:border-slate-700">
                     <button
                       type="button"
                       disabled={!user || busyAction === 'link'}
@@ -512,11 +512,11 @@ export function LibraryModal({
                     </button>
 
                     {cloudUrl && (
-                      <div className="mt-2.5 flex items-center gap-1.5 bg-slate-100 border border-slate-200 rounded-lg p-2">
+                      <div className="mt-2.5 flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2">
                         <input
                           readOnly
                           value={cloudUrl}
-                          className="flex-1 bg-transparent text-[11px] font-mono-math text-slate-700 focus:outline-none"
+                          className="flex-1 bg-transparent text-[11px] font-mono-math text-slate-700 dark:text-slate-200 focus:outline-none"
                         />
                         <button
                           type="button"
@@ -525,9 +525,9 @@ export function LibraryModal({
                             setCopied(true);
                             setTimeout(() => setCopied(false), 2000);
                           }}
-                          className="px-2.5 py-1 bg-white border border-slate-300 rounded text-[11px] font-medium inline-flex items-center gap-1"
+                          className="px-2.5 py-1 bg-white dark:bg-slate-700 border border-slate-300 dark:border-slate-600 rounded text-[11px] font-medium text-slate-800 dark:text-slate-100 inline-flex items-center gap-1"
                         >
-                          {copied ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                          {copied ? <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" /> : <Copy className="w-3 h-3" />}
                           {copied ? 'Copied' : 'Copy'}
                         </button>
                       </div>

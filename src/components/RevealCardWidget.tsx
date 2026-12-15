@@ -9,9 +9,9 @@ interface RevealCardWidgetProps {
 
 export function RevealCardWidget({ element, onUpdate }: RevealCardWidgetProps) {
   return (
-    <div className="w-full h-full bg-white border border-slate-300 rounded-xl shadow-sm flex flex-col overflow-hidden">
-      <div className="px-3.5 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
-        <span className="text-xs font-semibold text-slate-700">Hidden-Reveal Check</span>
+    <div className="w-full h-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl shadow-sm flex flex-col overflow-hidden">
+      <div className="px-3.5 py-2 bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2">
+        <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">Hidden-Reveal Check</span>
         <button
           type="button"
           onPointerDown={(e) => e.stopPropagation()}
@@ -33,7 +33,7 @@ export function RevealCardWidget({ element, onUpdate }: RevealCardWidgetProps) {
       </div>
 
       <div className="flex-1 p-3.5 flex flex-col justify-between gap-2 overflow-auto">
-        <div className="text-sm font-medium text-slate-800 leading-snug">
+        <div className="text-sm font-medium text-slate-800 dark:text-slate-100 leading-snug">
           <RichMathText text={element.prompt} />
         </div>
 
@@ -43,13 +43,13 @@ export function RevealCardWidget({ element, onUpdate }: RevealCardWidgetProps) {
           onClick={() => onUpdate({ revealed: !element.revealed })}
           className={`w-full rounded-lg border p-3 text-left transition-all ${
             element.revealed
-              ? 'bg-emerald-50/70 border-emerald-300 text-emerald-950'
-              : 'bg-slate-900 border-slate-800 text-slate-100 hover:bg-slate-800'
+              ? 'bg-emerald-50/70 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-700 text-emerald-950 dark:text-emerald-100'
+              : 'bg-slate-900 dark:bg-slate-800 border-slate-800 dark:border-slate-600 text-slate-100 hover:bg-slate-800 dark:hover:bg-slate-700'
           }`}
         >
           {element.revealed ? (
             <div className="space-y-1">
-              <div className="text-[11px] font-semibold text-emerald-700">Revealed Solution</div>
+              <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">Revealed Solution</div>
               <div className="text-base">
                 {element.answerLatex ? (
                   <MathRenderer latex={element.answerLatex} />

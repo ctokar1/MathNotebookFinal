@@ -111,9 +111,9 @@ export function GraphWidget({ element, onUpdate, interactive }: GraphWidgetProps
   };
 
   return (
-    <div className="w-full h-full bg-white border border-slate-300 rounded-xl shadow-sm flex flex-col overflow-hidden">
-      <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
-        <span className="text-xs font-semibold text-slate-900 truncate">{element.title}</span>
+    <div className="w-full h-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl shadow-sm flex flex-col overflow-hidden">
+      <div className="px-3 py-2 bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2">
+        <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">{element.title}</span>
         <div
           onPointerDown={(e) => e.stopPropagation()}
           className="flex items-center gap-1.5 text-[11px]"
@@ -126,8 +126,8 @@ export function GraphWidget({ element, onUpdate, interactive }: GraphWidgetProps
             }}
             className={`px-2 py-0.5 rounded font-medium transition-colors ${
               tangentEnabled
-                ? 'bg-amber-100 text-amber-800 border border-amber-300'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                ? 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700'
+                : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-600'
             }`}
           >
             Tangent
@@ -142,7 +142,7 @@ export function GraphWidget({ element, onUpdate, interactive }: GraphWidgetProps
                 yMax: element.yMax * 1.5,
               })
             }
-            className="px-1.5 py-0.5 bg-slate-100 hover:bg-slate-200 rounded text-slate-700"
+            className="px-1.5 py-0.5 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 rounded text-slate-700 dark:text-slate-200"
             title="Zoom Out"
           >
             −
@@ -157,7 +157,7 @@ export function GraphWidget({ element, onUpdate, interactive }: GraphWidgetProps
                 yMax: element.yMax / 1.5,
               })
             }
-            className="px-1.5 py-0.5 bg-slate-100 hover:bg-slate-200 rounded text-slate-700"
+            className="px-1.5 py-0.5 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 rounded text-slate-700 dark:text-slate-200"
             title="Zoom In"
           >
             +
@@ -165,7 +165,7 @@ export function GraphWidget({ element, onUpdate, interactive }: GraphWidgetProps
         </div>
       </div>
 
-      <div className="flex-1 min-h-0 bg-white relative flex items-center justify-center p-1">
+      <div className="flex-1 min-h-0 bg-white dark:bg-slate-900 relative flex items-center justify-center p-1">
         <svg viewBox={`0 0 ${svgW} ${svgH}`} className="w-full h-full">
           <defs>
             <clipPath id={`clip_${element.id}`}>
@@ -181,7 +181,7 @@ export function GraphWidget({ element, onUpdate, interactive }: GraphWidgetProps
                 y1={pad}
                 x2={mapX(x)}
                 y2={pad + plotH}
-                stroke={x === 0 ? '#64748B' : '#E2E8F0'}
+                className={x === 0 ? 'stroke-slate-500 dark:stroke-slate-400' : 'stroke-slate-200 dark:stroke-slate-700'}
                 strokeWidth={x === 0 ? 1.5 : 1}
               />
               {x !== 0 && (
@@ -189,7 +189,7 @@ export function GraphWidget({ element, onUpdate, interactive }: GraphWidgetProps
                   x={mapX(x)}
                   y={pad + plotH + 12}
                   textAnchor="middle"
-                  className="fill-slate-400 text-[9px] font-mono-math"
+                  className="fill-slate-400 dark:fill-slate-500 text-[9px] font-mono-math"
                 >
                   {x}
                 </text>
@@ -203,7 +203,7 @@ export function GraphWidget({ element, onUpdate, interactive }: GraphWidgetProps
                 y1={mapY(y)}
                 x2={pad + plotW}
                 y2={mapY(y)}
-                stroke={y === 0 ? '#64748B' : '#E2E8F0'}
+                className={y === 0 ? 'stroke-slate-500 dark:stroke-slate-400' : 'stroke-slate-200 dark:stroke-slate-700'}
                 strokeWidth={y === 0 ? 1.5 : 1}
               />
               {y !== 0 && (
@@ -211,7 +211,7 @@ export function GraphWidget({ element, onUpdate, interactive }: GraphWidgetProps
                   x={pad - 6}
                   y={mapY(y) + 3}
                   textAnchor="end"
-                  className="fill-slate-400 text-[9px] font-mono-math"
+                  className="fill-slate-400 dark:fill-slate-500 text-[9px] font-mono-math"
                 >
                   {y}
                 </text>
@@ -250,7 +250,7 @@ export function GraphWidget({ element, onUpdate, interactive }: GraphWidgetProps
                   <text
                     x={mapX(pt.x) + 6}
                     y={mapY(pt.y) - 6}
-                    className="fill-slate-800 text-[10px] font-mono-math font-semibold"
+                    className="fill-slate-800 dark:fill-slate-100 text-[10px] font-mono-math font-semibold"
                   >
                     {pt.label}
                   </text>
@@ -282,17 +282,17 @@ export function GraphWidget({ element, onUpdate, interactive }: GraphWidgetProps
             )}
           </g>
 
-          <rect x={pad} y={pad} width={plotW} height={plotH} fill="none" stroke="#CBD5E1" strokeWidth={1} />
+          <rect x={pad} y={pad} width={plotW} height={plotH} fill="none" className="stroke-slate-300 dark:stroke-slate-700" strokeWidth={1} />
         </svg>
       </div>
 
       {interactive && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="px-3 py-2 bg-slate-50 border-t border-slate-200 space-y-1.5"
+          className="px-3 py-2 bg-slate-50 dark:bg-slate-800/80 border-t border-slate-200 dark:border-slate-700 space-y-1.5"
         >
           {tangentEnabled && tangentSegment && (
-            <div className="flex items-center gap-2 text-[11px] text-amber-800 font-mono-math">
+            <div className="flex items-center gap-2 text-[11px] text-amber-800 dark:text-amber-300 font-mono-math">
               <span className="whitespace-nowrap">
                 x={tangentX.toFixed(1)}, slope={tangentSegment.slope.toFixed(2)}
               </span>
@@ -312,7 +312,7 @@ export function GraphWidget({ element, onUpdate, interactive }: GraphWidgetProps
             {element.functions.map((fn) => (
               <div
                 key={fn.id}
-                className="inline-flex items-center gap-1 bg-white border border-slate-200 rounded px-2 py-0.5 text-[11px]"
+                className="inline-flex items-center gap-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded px-2 py-0.5 text-[11px]"
               >
                 <span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ backgroundColor: fn.color }} />
                 <input
@@ -324,7 +324,7 @@ export function GraphWidget({ element, onUpdate, interactive }: GraphWidgetProps
                       ),
                     })
                   }
-                  className="w-24 font-mono-math text-slate-800 focus:outline-none"
+                  className="w-24 font-mono-math bg-transparent text-slate-800 dark:text-slate-100 focus:outline-none"
                 />
                 <button
                   type="button"
@@ -335,7 +335,7 @@ export function GraphWidget({ element, onUpdate, interactive }: GraphWidgetProps
                       ),
                     })
                   }
-                  className="text-slate-400 hover:text-slate-700"
+                  className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
                 >
                   {fn.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
                 </button>
@@ -346,7 +346,7 @@ export function GraphWidget({ element, onUpdate, interactive }: GraphWidgetProps
                       functions: element.functions.filter((f) => f.id !== fn.id),
                     })
                   }
-                  className="text-slate-400 hover:text-red-600"
+                  className="text-slate-400 hover:text-red-600 dark:hover:text-red-400"
                 >
                   <Trash2 className="w-3 h-3" />
                 </button>
@@ -363,7 +363,7 @@ export function GraphWidget({ element, onUpdate, interactive }: GraphWidgetProps
                 if (e.key === 'Enter') addFunction();
               }}
               placeholder="Plot f(x), e.g. 2x^2 - 3x + 1 or sin(x)"
-              className="flex-1 text-xs font-mono-math bg-white border border-slate-300 rounded px-2 py-1 focus:outline-none focus:border-blue-600"
+              className="flex-1 text-xs font-mono-math bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600 rounded px-2 py-1 focus:outline-none focus:border-blue-600"
             />
             <button
               type="button"

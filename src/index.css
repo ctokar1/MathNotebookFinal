@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "katex/dist/katex.min.css";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
   :root {
@@ -21,6 +22,14 @@
     background-color: #f8fafc;
     color: #0f172a;
     -webkit-font-smoothing: antialiased;
+  }
+
+  html.dark,
+  html.dark body,
+  html.dark #root {
+    color-scheme: dark;
+    background-color: #020617;
+    color: #f1f5f9;
   }
 }
 
@@ -62,4 +71,11 @@
 }
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(15, 23, 42, 0.28);
+}
+
+html.dark ::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.28);
+}
+html.dark ::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.45);
 }

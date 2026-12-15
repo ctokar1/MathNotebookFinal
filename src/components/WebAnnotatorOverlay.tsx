@@ -183,7 +183,7 @@ export function WebAnnotatorOverlay({
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-950/75 flex flex-col p-3 md:p-5">
-      <div className="flex-1 bg-white rounded-xl overflow-hidden shadow-2xl flex flex-col border border-slate-300">
+      <div className="flex-1 bg-white dark:bg-slate-900 rounded-xl overflow-hidden shadow-2xl flex flex-col border border-slate-300 dark:border-slate-700">
         {/* Top Control Bar */}
         <div className="px-4 py-2.5 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -354,8 +354,8 @@ export function WebAnnotatorOverlay({
 
         {/* Sub-bar with presets & clear mode hint */}
         {sourceMode === 'web' && (
-          <div className="px-4 py-1.5 bg-slate-100 border-b border-slate-200 flex flex-wrap items-center gap-2 text-xs">
-            <span className="text-slate-500 font-medium">Math Sites:</span>
+          <div className="px-4 py-1.5 bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-slate-500 dark:text-slate-400 font-medium">Math Sites:</span>
             {PRESET_MATH_SITES.map((s) => (
               <button
                 key={s.label}
@@ -366,8 +366,8 @@ export function WebAnnotatorOverlay({
                 }}
                 className={`px-2 py-0.5 border rounded text-xs ${
                   activeUrl === s.url
-                    ? 'bg-blue-50 border-blue-500 text-blue-800 font-medium'
-                    : 'bg-white border-slate-300 text-slate-700 hover:border-blue-400'
+                    ? 'bg-blue-50 dark:bg-blue-950/70 border-blue-500 text-blue-800 dark:text-blue-200 font-medium'
+                    : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:border-blue-400'
                 }`}
               >
                 {s.label}
@@ -377,7 +377,7 @@ export function WebAnnotatorOverlay({
               href={activeUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="px-2 py-0.5 text-slate-600 hover:text-slate-900 inline-flex items-center gap-1"
+              className="px-2 py-0.5 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white inline-flex items-center gap-1"
               title="If a site blocks embedding, open it in a tab and click Share App / Tab above"
             >
               <ExternalLink className="w-3 h-3" />
@@ -385,7 +385,7 @@ export function WebAnnotatorOverlay({
             </a>
             <span
               className={`ml-auto text-[11px] font-medium ${
-                interactionMode === 'interact' ? 'text-emerald-700' : 'text-blue-700'
+                interactionMode === 'interact' ? 'text-emerald-700 dark:text-emerald-400' : 'text-blue-700 dark:text-blue-400'
               }`}
             >
               {interactionMode === 'interact'
@@ -396,7 +396,7 @@ export function WebAnnotatorOverlay({
         )}
 
         {/* Content + Pass-Through / Active Ink Layer */}
-        <div className="relative flex-1 bg-slate-100 overflow-hidden">
+        <div className="relative flex-1 bg-slate-100 dark:bg-slate-950 overflow-hidden">
           {sourceMode === 'web' ? (
             <iframe
               src={activeUrl}

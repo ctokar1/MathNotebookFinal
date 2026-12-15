@@ -29,18 +29,18 @@ export function SortingGameWidget({ element, onUpdate }: SortingGameWidgetProps)
   return (
     <div
       onPointerDown={(e) => e.stopPropagation()}
-      className="w-full h-full bg-white border border-slate-300 rounded-xl shadow-sm flex flex-col overflow-hidden"
+      className="w-full h-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl shadow-sm flex flex-col overflow-hidden"
     >
-      <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-3">
+      <div className="px-4 py-2.5 bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between gap-3">
         <div>
-          <h4 className="text-sm font-semibold text-slate-900">{element.title}</h4>
-          <p className="text-[11px] text-slate-500">
+          <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100">{element.title}</h4>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
             Drag cards into categories or tap a card then tap a bucket.
           </p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
           {element.checked && (
-            <span className="text-xs font-semibold font-mono-math text-slate-800">
+            <span className="text-xs font-semibold font-mono-math text-slate-800 dark:text-slate-100">
               {correctCount}/{element.items.length} Correct
             </span>
           )}
@@ -59,7 +59,7 @@ export function SortingGameWidget({ element, onUpdate }: SortingGameWidgetProps)
                 items: element.items.map((it) => ({ ...it, placedCategory: undefined })),
               })
             }
-            className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-200 rounded-lg"
+            className="p-1.5 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg"
             title="Reset Sorting Board"
           >
             <RotateCcw className="w-3.5 h-3.5" />
@@ -74,10 +74,10 @@ export function SortingGameWidget({ element, onUpdate }: SortingGameWidgetProps)
           if (draggedItemId) assignItem(draggedItemId, undefined);
           setDraggedItemId(null);
         }}
-        className="px-4 py-3 bg-slate-50/70 border-b border-slate-200 flex flex-wrap gap-2 min-h-[56px]"
+        className="px-4 py-3 bg-slate-50/70 dark:bg-slate-800/40 border-b border-slate-200 dark:border-slate-700 flex flex-wrap gap-2 min-h-[56px]"
       >
         {unassigned.length === 0 ? (
-          <span className="text-xs text-slate-400 italic">All cards sorted into categories.</span>
+          <span className="text-xs text-slate-400 dark:text-slate-500 italic">All cards sorted into categories.</span>
         ) : (
           unassigned.map((item) => (
             <button
@@ -88,8 +88,8 @@ export function SortingGameWidget({ element, onUpdate }: SortingGameWidgetProps)
               onClick={() => setSelectedItemId(selectedItemId === item.id ? null : item.id)}
               className={`px-3 py-1.5 rounded-lg border text-xs font-mono-math font-medium transition-all cursor-grab active:cursor-grabbing ${
                 selectedItemId === item.id
-                  ? 'bg-blue-50 border-blue-600 text-blue-900 ring-2 ring-blue-200'
-                  : 'bg-white border-slate-300 text-slate-800 hover:border-slate-400'
+                  ? 'bg-blue-50 dark:bg-blue-950/70 border-blue-600 text-blue-900 dark:text-blue-200 ring-2 ring-blue-200 dark:ring-blue-800'
+                  : 'bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 hover:border-slate-400 dark:hover:border-slate-500'
               }`}
             >
               {item.label}
@@ -120,13 +120,13 @@ export function SortingGameWidget({ element, onUpdate }: SortingGameWidgetProps)
               }}
               className={`border rounded-xl p-3 flex flex-col gap-2 transition-colors ${
                 selectedItemId
-                  ? 'border-blue-400 bg-blue-50/30 cursor-pointer'
-                  : 'border-slate-200 bg-slate-50/40'
+                  ? 'border-blue-400 dark:border-blue-500 bg-blue-50/30 dark:bg-blue-950/30 cursor-pointer'
+                  : 'border-slate-200 dark:border-slate-700 bg-slate-50/40 dark:bg-slate-800/40'
               }`}
             >
-              <div className="text-xs font-semibold text-slate-800 pb-1.5 border-b border-slate-200 flex items-center justify-between">
+              <div className="text-xs font-semibold text-slate-800 dark:text-slate-100 pb-1.5 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
                 <span>{cat}</span>
-                <span className="text-slate-400 font-mono-math">{placed.length}</span>
+                <span className="text-slate-400 dark:text-slate-500 font-mono-math">{placed.length}</span>
               </div>
               <div className="flex flex-col gap-1.5">
                 {placed.map((item) => {
@@ -143,18 +143,18 @@ export function SortingGameWidget({ element, onUpdate }: SortingGameWidgetProps)
                       className={`px-2.5 py-1.5 rounded-lg border text-xs font-mono-math flex items-center justify-between gap-2 cursor-pointer ${
                         element.checked
                           ? isCorrect
-                            ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
-                            : 'bg-red-50 border-red-300 text-red-900'
-                          : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-50'
+                            ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-300 dark:border-emerald-700 text-emerald-900 dark:text-emerald-200'
+                            : 'bg-red-50 dark:bg-red-950/60 border-red-300 dark:border-red-700 text-red-900 dark:text-red-200'
+                          : 'bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700'
                       }`}
                       title="Click to return card to pool"
                     >
                       <span className="truncate">{item.label}</span>
                       {element.checked &&
                         (isCorrect ? (
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                         ) : (
-                          <XCircle className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                          <XCircle className="w-3.5 h-3.5 text-red-600 dark:text-red-400 shrink-0" />
                         ))}
                     </div>
                   );

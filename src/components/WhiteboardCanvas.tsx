@@ -67,6 +67,7 @@ interface WhiteboardCanvasProps {
   onStartCanvasInteraction?: () => void;
   selectedStrokeIds?: string[];
   onSelectStrokes?: (ids: string[]) => void;
+  darkMode?: boolean;
 }
 
 interface ActiveStroke {
@@ -262,6 +263,43 @@ function distanceToSegmentSq(px: number, py: number, ax: number, ay: number, bx:
   return ex * ex + ey * ey;
 }
 
+function isHexColorDark(color: string): boolean {
+  const clean = color.replace('#', '').trim();
+  let r = 255;
+  let g = 255;
+  let b = 255;
+  if (clean.length === 3) {
+    r = parseInt(clean[0] + clean[0], 16);
+    g = parseInt(clean[1] + clean[1], 16);
+    b = parseInt(clean[2] + clean[2], 16);
+  } else if (clean.length >= 6) {
+    r = parseInt(clean.slice(0, 2), 16);
+    g = parseInt(clean.slice(2, 4), 16);
+    b = parseInt(clean.slice(4, 6), 16);
+  } else {
+    return false;
+  }
+  if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) return false;
+  return 0.299 * r + 0.587 * g + 0.114 * b < 140;
+}
+
+function adaptColorForBoard(color: string, isDarkBoard: boolean): string {
+  const up = color.trim().toUpperCase();
+  if (isDarkBoard) {
+    if (up === '#0F172A' || up === '#000000' || up === '#000' || up === '#111827' || up === '#1E293B') {
+      return '#F1F5F9';
+    }
+    if (up === '#1D4ED8') {
+      return '#60A5FA';
+    }
+  } else {
+    if (up === '#FFFFFF' || up === '#FFF' || up === '#F8FAFC' || up === '#F1F5F9') {
+      return '#0F172A';
+    }
+  }
+  return color;
+}
+
 export function WhiteboardCanvas({
   slide,
   toolMode,
@@ -281,8 +319,21 @@ export function WhiteboardCanvas({
   onStartCanvasInteraction,
   selectedStrokeIds = [],
   onSelectStrokes,
+  darkMode = false,
 }: WhiteboardCanvasProps) {
   const pageHeight = slide.canvasHeight || DEFAULT_PAGE_HEIGHT;
+  const usesThemeDefault =
+    !slide.backgroundColor || slide.backgroundColor.trim().toUpperCase() === '#FFFFFF';
+  const effectiveBgColor = usesThemeDefault
+    ? darkMode && slide.backgroundType !== 'pdf' && slide.backgroundType !== 'image'
+      ? '#182234'
+      : '#FFFFFF'
+    : slide.backgroundColor;
+  const isDarkBoard = Boolean(
+    slide.backgroundType !== 'pdf' &&
+      slide.backgroundType !== 'image' &&
+      isHexColorDark(effectiveBgColor),
+  );
 
   const containerRef = useRef<HTMLDivElement>(null);
   const bgCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -485,16 +536,14 @@ export function WhiteboardCanvas({
     }
 
     // 1. Background Desk + Sheet + Math Grid (cached when viewport/background hasn't changed)
-    const bgKey = `${targetW}|${targetH}|${viewport.x}|${viewport.y}|${viewport.scale}|${
-      slide.backgroundColor || '#FFFFFF'
-    }|${slide.backgroundType}|${pageHeight}`;
+    const bgKey = `${targetW}|${targetH}|${viewport.x}|${viewport.y}|${viewport.scale}|${effectiveBgColor}|${slide.backgroundType}|${pageHeight}|${darkMode ? 1 : 0}`;
     if (lastBgKeyRef.current !== bgKey) {
       lastBgKeyRef.current = bgKey;
       const bgCtx = bgCanvas.getContext('2d');
       if (bgCtx) {
         bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
         bgCtx.clearRect(0, 0, w, h);
-        bgCtx.fillStyle = '#E2E8F0';
+        bgCtx.fillStyle = darkMode ? '#0B1120' : '#E2E8F0';
         bgCtx.fillRect(0, 0, w, h);
 
         bgCtx.save();
@@ -502,10 +551,10 @@ export function WhiteboardCanvas({
         bgCtx.scale(viewport.scale, viewport.scale);
 
         bgCtx.save();
-        bgCtx.shadowColor = 'rgba(15, 23, 42, 0.12)';
+        bgCtx.shadowColor = darkMode ? 'rgba(0, 0, 0, 0.45)' : 'rgba(15, 23, 42, 0.12)';
         bgCtx.shadowBlur = 18;
         bgCtx.shadowOffsetY = 4;
-        bgCtx.fillStyle = slide.backgroundColor || '#FFFFFF';
+        bgCtx.fillStyle = effectiveBgColor;
         bgCtx.fillRect(0, 0, PAGE_WIDTH, pageHeight);
         bgCtx.restore();
 
@@ -513,7 +562,7 @@ export function WhiteboardCanvas({
         bgCtx.beginPath();
         bgCtx.rect(0, 0, PAGE_WIDTH, pageHeight);
         bgCtx.clip();
-        drawPageGrid(bgCtx, slide.backgroundType, PAGE_WIDTH, pageHeight, viewport.scale);
+        drawPageGrid(bgCtx, slide.backgroundType, PAGE_WIDTH, pageHeight, viewport.scale, isDarkBoard);
         bgCtx.restore();
 
         bgCtx.restore();
@@ -550,6 +599,10 @@ export function WhiteboardCanvas({
           : committingStrokesOffsetRef.current;
 
       for (const s of slide.strokes) {
+        const displayStroke =
+          s.penType === 'laser'
+            ? s
+            : { ...s, color: adaptColorForBoard(s.color, isDarkBoard) };
         if (
           activeInkOffset &&
           activeInkOffset.ids.has(s.id) &&
@@ -557,10 +610,10 @@ export function WhiteboardCanvas({
         ) {
           inkCtx.save();
           inkCtx.translate(activeInkOffset.dx, activeInkOffset.dy);
-          drawSingleStroke(inkCtx, s);
+          drawSingleStroke(inkCtx, displayStroke);
           inkCtx.restore();
         } else {
-          drawSingleStroke(inkCtx, s);
+          drawSingleStroke(inkCtx, displayStroke);
         }
       }
 
@@ -597,7 +650,10 @@ export function WhiteboardCanvas({
         drawSingleStroke(inkCtx, {
           id: 'active',
           penType: active.penType,
-          color: active.color,
+          color:
+            active.penType === 'laser'
+              ? active.color
+              : adaptColorForBoard(active.color, isDarkBoard),
           width: active.width,
           opacity: active.opacity,
           points: active.points,
@@ -614,7 +670,16 @@ export function WhiteboardCanvas({
 
       if (shapeDraftRef.current) {
         const d = shapeDraftRef.current;
-        drawShapePreview(inkCtx, shapeKind, d.x1, d.y1, d.x2 - d.x1, d.y2 - d.y1, penColor, penSize);
+        drawShapePreview(
+          inkCtx,
+          shapeKind,
+          d.x1,
+          d.y1,
+          d.x2 - d.x1,
+          d.y2 - d.y1,
+          adaptColorForBoard(penColor, isDarkBoard),
+          penSize,
+        );
       }
 
       if (circleCandidate) {
@@ -697,14 +762,14 @@ export function WhiteboardCanvas({
       inkCtx.restore();
 
       // Crisp page outline
-      inkCtx.strokeStyle = '#CBD5E1';
+      inkCtx.strokeStyle = isDarkBoard ? 'rgba(255, 255, 255, 0.18)' : '#CBD5E1';
       inkCtx.lineWidth = 1.5 / viewport.scale;
       inkCtx.strokeRect(0, 0, PAGE_WIDTH, pageHeight);
 
       inkCtx.restore();
     }
   }, [
-    slide.backgroundColor,
+    effectiveBgColor,
     slide.backgroundType,
     slide.strokes,
     pageHeight,
@@ -717,6 +782,8 @@ export function WhiteboardCanvas({
     readOnly,
     circleCandidate,
     selectedStrokeIds,
+    darkMode,
+    isDarkBoard,
   ]);
 
   useEffect(() => {
@@ -2044,7 +2111,7 @@ export function WhiteboardCanvas({
                 isSelected && !isLine ? 'ring-2 ring-blue-600 ring-offset-2 rounded-lg' : ''
               } ${isSelected && isLine ? 'ring-1 ring-blue-400/60 rounded' : ''}`}
             >
-              {el.kind === 'shape' && <ShapeSvg shape={el} />}
+              {el.kind === 'shape' && <ShapeSvg shape={el} isDarkBoard={isDarkBoard} />}
 
               {el.kind === 'text' && (
                 <div
@@ -2082,20 +2149,20 @@ export function WhiteboardCanvas({
                         setEditingTextId(null);
                       }}
                       style={{
-                        color: el.color,
+                        color: adaptColorForBoard(el.color, isDarkBoard),
                         fontSize: el.fontSize,
                         fontFamily: getTextFontCss(el.fontFamily),
                         textDecoration: el.underline ? 'underline' : undefined,
                         textAlign: el.align || 'left',
                       }}
-                      className={`w-full h-full bg-white/95 border-2 border-blue-600 rounded-md p-1.5 resize-none focus:outline-none shadow-sm ${
+                      className={`w-full h-full bg-white/95 dark:bg-slate-900/95 border-2 border-blue-600 rounded-md p-1.5 resize-none focus:outline-none shadow-sm ${
                         el.bold ? 'font-bold' : ''
                       } ${el.italic ? 'italic' : ''}`}
                     />
                   ) : (
                     <div
                       style={{
-                        color: el.color,
+                        color: adaptColorForBoard(el.color, isDarkBoard),
                         fontSize: el.fontSize,
                         fontFamily: getTextFontCss(el.fontFamily),
                         textDecoration: el.underline ? 'underline' : undefined,
@@ -2113,12 +2180,12 @@ export function WhiteboardCanvas({
               )}
 
               {el.kind === 'equation' && (
-                <div className="w-full h-full bg-white/95 border border-slate-300 rounded-xl shadow-sm p-3.5 flex flex-col justify-between overflow-auto">
-                  <div style={{ color: el.color, fontSize: el.fontSize }}>
+                <div className="w-full h-full bg-white/95 dark:bg-slate-900/95 border border-slate-300 dark:border-slate-700 rounded-xl shadow-sm p-3.5 flex flex-col justify-between overflow-auto">
+                  <div style={{ color: adaptColorForBoard(el.color, Boolean(darkMode)), fontSize: el.fontSize }}>
                     <MathRenderer latex={el.latex || el.plainText} />
                   </div>
                   {el.solution && (
-                    <div className="mt-2 pt-2 border-t border-slate-200">
+                    <div className="mt-2 pt-2 border-t border-slate-200 dark:border-slate-700">
                       <button
                         type="button"
                         onPointerDown={(e) => e.stopPropagation()}
@@ -2133,20 +2200,20 @@ export function WhiteboardCanvas({
                               : {}),
                           });
                         }}
-                        className="text-xs font-semibold text-blue-700 hover:underline"
+                        className="text-xs font-semibold text-blue-700 dark:text-blue-400 hover:underline"
                       >
                         {el.showSolution ? 'Hide Solution Steps' : 'Show Solution Steps'}
                       </button>
                       {el.showSolution && (
-                        <div className="mt-2 text-sm text-slate-800 space-y-2">
-                          <div className="font-semibold text-emerald-800 bg-emerald-50/80 border border-emerald-200 rounded-lg px-2.5 py-1.5">
+                        <div className="mt-2 text-sm text-slate-800 dark:text-slate-200 space-y-2">
+                          <div className="font-semibold text-emerald-800 dark:text-emerald-200 bg-emerald-50/80 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 rounded-lg px-2.5 py-1.5">
                             <RichMathText text={el.solution} preferMath />
                           </div>
                           {el.steps && el.steps.length > 0 && (
                             <ol className="space-y-1.5">
                               {el.steps.map((st, idx) => (
-                                <li key={idx} className="flex items-start gap-2 text-slate-700">
-                                  <span className="mt-1 w-5 h-5 rounded-full bg-slate-200 text-slate-800 text-[11px] font-semibold inline-flex items-center justify-center shrink-0">
+                                <li key={idx} className="flex items-start gap-2 text-slate-700 dark:text-slate-300">
+                                  <span className="mt-1 w-5 h-5 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-100 text-[11px] font-semibold inline-flex items-center justify-center shrink-0">
                                     {idx + 1}
                                   </span>
                                   <div className="flex-1 min-w-0">
@@ -2203,7 +2270,7 @@ export function WhiteboardCanvas({
               )}
 
               {el.kind === 'image' && (
-                <div className="w-full h-full rounded-xl overflow-hidden border border-slate-200 bg-white shadow-sm flex flex-col">
+                <div className="w-full h-full rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-sm flex flex-col">
                   <img
                     src={el.src}
                     alt={el.caption || 'Slide figure'}
@@ -2215,7 +2282,7 @@ export function WhiteboardCanvas({
               )}
 
               {el.kind === 'video' && (
-                <div className="w-full h-full rounded-xl overflow-hidden border border-slate-300 bg-slate-950 shadow-sm flex flex-col">
+                <div className="w-full h-full rounded-xl overflow-hidden border border-slate-300 dark:border-slate-700 bg-slate-950 shadow-sm flex flex-col">
                   <div className="px-3 py-1.5 bg-slate-900 text-slate-100 text-xs font-medium truncate">
                     {el.title}
                   </div>
@@ -2241,9 +2308,9 @@ export function WhiteboardCanvas({
               {el.kind === 'audio' && (
                 <div
                   onPointerDown={(e) => e.stopPropagation()}
-                  className="w-full h-full rounded-xl border border-slate-300 bg-white shadow-sm p-3 flex flex-col justify-between"
+                  className="w-full h-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-sm p-3 flex flex-col justify-between"
                 >
-                  <div className="flex items-center justify-between text-xs font-semibold text-slate-800">
+                  <div className="flex items-center justify-between text-xs font-semibold text-slate-800 dark:text-slate-100">
                     <span className="truncate">{el.title}</span>
                     {el.durationLabel && (
                       <span className="text-slate-400 font-mono-math">{el.durationLabel}</span>
@@ -2254,10 +2321,10 @@ export function WhiteboardCanvas({
               )}
 
               {el.kind === 'webframe' && (
-                <div className="w-full h-full rounded-xl overflow-hidden border border-slate-300 bg-white shadow-sm flex flex-col">
-                  <div className="px-3 py-1.5 bg-slate-100 border-b border-slate-200 text-xs font-medium text-slate-800 flex items-center justify-between gap-2">
+                <div className="w-full h-full rounded-xl overflow-hidden border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-sm flex flex-col">
+                  <div className="px-3 py-1.5 bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-100 flex items-center justify-between gap-2">
                     <span className="truncate">{el.title}</span>
-                    <span className="text-[11px] font-mono-math text-slate-500 truncate max-w-[220px]">
+                    <span className="text-[11px] font-mono-math text-slate-500 dark:text-slate-400 truncate max-w-[220px]">
                       {el.url}
                     </span>
                   </div>
@@ -2566,17 +2633,17 @@ export function WhiteboardCanvas({
               <Eraser className="w-4 h-4" />
               Tap to Erase ({circleCandidate.strokeIds.length + circleCandidate.elementIds.length})
             </button>
-            <button
-              type="button"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={() => setCircleCandidate(null)}
-              className="p-2.5 bg-white border border-slate-300 text-slate-700 rounded-xl shadow hover:bg-slate-50 text-sm"
-              title="Keep items"
-            >
-              <Check className="w-4 h-4" />
-            </button>
-          </div>
-        )}
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => setCircleCandidate(null)}
+                className="p-2.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 rounded-xl shadow hover:bg-slate-50 dark:hover:bg-slate-700 text-sm"
+                title="Keep items"
+              >
+                <Check className="w-4 h-4" />
+              </button>
+            </div>
+          )}
 
         {!readOnly && (
           <div
@@ -2600,7 +2667,7 @@ export function WhiteboardCanvas({
                   onViewportChange(clampViewport({ ...viewport, y: targetY }));
                 }
               }}
-              className="px-5 py-2.5 bg-white border border-slate-300 hover:border-blue-600 hover:text-blue-700 text-slate-800 text-sm font-semibold rounded-xl shadow-sm inline-flex items-center gap-2 transition-colors"
+              className="px-5 py-2.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:border-blue-600 dark:hover:border-blue-500 hover:text-blue-700 dark:hover:text-blue-400 text-slate-800 dark:text-slate-200 text-sm font-semibold rounded-xl shadow-sm inline-flex items-center gap-2 transition-colors"
             >
               <Plus className="w-4 h-4" />
               Add Space Below (+360px)
@@ -2617,7 +2684,7 @@ export function WhiteboardCanvas({
                     true,
                   )
                 }
-                className="px-4 py-2.5 bg-white border border-slate-300 hover:bg-slate-100 text-slate-600 text-sm font-medium rounded-xl shadow-sm"
+                className="px-4 py-2.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-sm font-medium rounded-xl shadow-sm"
               >
                 Trim Bottom ({PAGE_WIDTH} × {pageHeight})
               </button>
@@ -2717,7 +2784,16 @@ export function WhiteboardCanvas({
   );
 }
 
-function ShapeSvg({ shape }: { shape: Extract<BoardElement, { kind: 'shape' }> }) {
+function ShapeSvg({
+  shape,
+  isDarkBoard = false,
+}: {
+  shape: Extract<BoardElement, { kind: 'shape' }>;
+  isDarkBoard?: boolean;
+}) {
+  const strokeCol = adaptColorForBoard(shape.strokeColor, isDarkBoard);
+  const fillCol =
+    isDarkBoard && shape.fillColor.toUpperCase() === '#FFFFFF' ? '#1E293B' : shape.fillColor;
   const isLine = isLineShapeKind(shape.shapeKind);
   const dash =
     shape.lineStyle === 'dotted'
@@ -2751,7 +2827,7 @@ function ShapeSvg({ shape }: { shape: Extract<BoardElement, { kind: 'shape' }> }
             refY="3"
             orient="auto"
           >
-            <path d="M0,0 L0,6 L8,3 z" fill={shape.strokeColor} />
+            <path d="M0,0 L0,6 L8,3 z" fill={strokeCol} />
           </marker>
           <marker
             id={startMarkerId}
@@ -2761,7 +2837,7 @@ function ShapeSvg({ shape }: { shape: Extract<BoardElement, { kind: 'shape' }> }
             refY="3"
             orient="auto-start-reverse"
           >
-            <path d="M0,0 L0,6 L8,3 z" fill={shape.strokeColor} />
+            <path d="M0,0 L0,6 L8,3 z" fill={strokeCol} />
           </marker>
         </defs>
         <line
@@ -2769,7 +2845,7 @@ function ShapeSvg({ shape }: { shape: Extract<BoardElement, { kind: 'shape' }> }
           y1={y1}
           x2={x2}
           y2={y2}
-          stroke={shape.strokeColor}
+          stroke={strokeCol}
           strokeWidth={shape.strokeWidth}
           strokeDasharray={dash}
           strokeLinecap="round"
@@ -2792,8 +2868,8 @@ function ShapeSvg({ shape }: { shape: Extract<BoardElement, { kind: 'shape' }> }
           width={w}
           height={h}
           rx={4}
-          fill={shape.fillColor}
-          stroke={shape.strokeColor}
+          fill={fillCol}
+          stroke={strokeCol}
           strokeWidth={shape.strokeWidth}
           strokeDasharray={dash}
         />
@@ -2804,8 +2880,8 @@ function ShapeSvg({ shape }: { shape: Extract<BoardElement, { kind: 'shape' }> }
           cy={h / 2}
           rx={w / 2}
           ry={h / 2}
-          fill={shape.fillColor}
-          stroke={shape.strokeColor}
+          fill={fillCol}
+          stroke={strokeCol}
           strokeWidth={shape.strokeWidth}
           strokeDasharray={dash}
         />
@@ -2813,8 +2889,8 @@ function ShapeSvg({ shape }: { shape: Extract<BoardElement, { kind: 'shape' }> }
       {shape.shapeKind === 'triangle' && (
         <polygon
           points={`${w / 2},0 0,${h} ${w},${h}`}
-          fill={shape.fillColor}
-          stroke={shape.strokeColor}
+          fill={fillCol}
+          stroke={strokeCol}
           strokeWidth={shape.strokeWidth}
           strokeDasharray={dash}
           strokeLinejoin="round"
@@ -2824,8 +2900,8 @@ function ShapeSvg({ shape }: { shape: Extract<BoardElement, { kind: 'shape' }> }
         <g>
           <polygon
             points={`0,0 0,${h} ${w},${h}`}
-            fill={shape.fillColor}
-            stroke={shape.strokeColor}
+            fill={fillCol}
+            stroke={strokeCol}
             strokeWidth={shape.strokeWidth}
             strokeDasharray={dash}
             strokeLinejoin="round"
@@ -2833,7 +2909,7 @@ function ShapeSvg({ shape }: { shape: Extract<BoardElement, { kind: 'shape' }> }
           <polyline
             points={`0,${h - 14} 14,${h - 14} 14,${h}`}
             fill="none"
-            stroke={shape.strokeColor}
+            stroke={strokeCol}
             strokeWidth={Math.max(1.5, shape.strokeWidth * 0.7)}
           />
         </g>
@@ -2841,8 +2917,8 @@ function ShapeSvg({ shape }: { shape: Extract<BoardElement, { kind: 'shape' }> }
       {shape.shapeKind === 'parallelogram' && (
         <polygon
           points={`${w * 0.22},0 ${w},0 ${w * 0.78},${h} 0,${h}`}
-          fill={shape.fillColor}
-          stroke={shape.strokeColor}
+          fill={fillCol}
+          stroke={strokeCol}
           strokeWidth={shape.strokeWidth}
           strokeDasharray={dash}
           strokeLinejoin="round"
@@ -2851,15 +2927,15 @@ function ShapeSvg({ shape }: { shape: Extract<BoardElement, { kind: 'shape' }> }
       {shape.shapeKind === 'trapezoid' && (
         <polygon
           points={`${w * 0.2},0 ${w * 0.8},0 ${w},${h} 0,${h}`}
-          fill={shape.fillColor}
-          stroke={shape.strokeColor}
+          fill={fillCol}
+          stroke={strokeCol}
           strokeWidth={shape.strokeWidth}
           strokeDasharray={dash}
           strokeLinejoin="round"
         />
       )}
       {shape.shapeKind === 'axes' && (
-        <g stroke={shape.strokeColor} strokeWidth={shape.strokeWidth} strokeDasharray={dash}>
+        <g stroke={strokeCol} strokeWidth={shape.strokeWidth} strokeDasharray={dash}>
           <line x1={0} y1={h / 2} x2={w} y2={h / 2} />
           <line x1={w / 2} y1={0} x2={w / 2} y2={h} />
         </g>
@@ -2874,13 +2950,14 @@ function drawPageGrid(
   pageW: number,
   pageH: number,
   scale: number,
+  isDarkBoard = false,
 ) {
   if (type === 'blank' || type === 'pdf' || type === 'image') return;
 
   ctx.save();
   if (type === 'grid' || type === 'coordinate') {
     const step = 40;
-    ctx.strokeStyle = '#E2E8F0';
+    ctx.strokeStyle = isDarkBoard ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.10)';
     ctx.lineWidth = 1 / scale;
 
     ctx.beginPath();
@@ -2897,7 +2974,7 @@ function drawPageGrid(
     if (type === 'coordinate') {
       const originX = pageW / 2;
       const originY = 360;
-      ctx.strokeStyle = '#64748B';
+      ctx.strokeStyle = isDarkBoard ? 'rgba(226, 232, 240, 0.65)' : 'rgba(71, 85, 105, 0.72)';
       ctx.lineWidth = 2 / scale;
       ctx.beginPath();
       ctx.moveTo(0, originY);
@@ -2908,7 +2985,7 @@ function drawPageGrid(
     }
   } else if (type === 'lined') {
     const step = 36;
-    ctx.strokeStyle = '#DBEAFE';
+    ctx.strokeStyle = isDarkBoard ? 'rgba(147, 197, 253, 0.24)' : 'rgba(59, 130, 246, 0.20)';
     ctx.lineWidth = 1 / scale;
     ctx.beginPath();
     for (let y = step; y < pageH; y += step) {
@@ -2918,7 +2995,7 @@ function drawPageGrid(
     ctx.stroke();
   } else if (type === 'isometric') {
     const step = 36;
-    ctx.fillStyle = '#CBD5E1';
+    ctx.fillStyle = isDarkBoard ? 'rgba(255, 255, 255, 0.28)' : 'rgba(100, 116, 139, 0.35)';
     for (let y = 24; y < pageH; y += step) {
       const offset = (Math.round(y / step) % 2) * (step / 2);
       for (let x = 24 + offset; x < pageW; x += step) {
@@ -2928,7 +3005,7 @@ function drawPageGrid(
   } else if (type === 'polar') {
     const cx = pageW / 2;
     const cy = 360;
-    ctx.strokeStyle = '#E2E8F0';
+    ctx.strokeStyle = isDarkBoard ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.10)';
     ctx.lineWidth = 1 / scale;
     for (let r = 48; r <= 820; r += 48) {
       ctx.beginPath();

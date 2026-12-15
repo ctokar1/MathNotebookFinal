@@ -25,8 +25,10 @@ import {
   LogIn,
   Maximize2,
   Minimize2,
+  Moon,
   MousePointer2,
   MoveHorizontal,
+  Palette,
   Pen,
   Plus,
   Presentation,
@@ -37,6 +39,7 @@ import {
   Sigma,
   SlidersHorizontal,
   SquareX,
+  Sun,
   Trash2,
   Type,
   Underline,
@@ -101,6 +104,7 @@ import { LibraryModal } from './components/LibraryModal';
 import { InsertMediaModal, type InsertTab } from './components/InsertMediaModal';
 
 const LOCAL_STORAGE_KEY = 'axiomboard_local_deck_v1';
+const THEME_STORAGE_KEY = 'axiomboard_theme_v1';
 
 const PEN_COLORS = [
   '#0F172A',
@@ -126,6 +130,36 @@ const SHAPE_FILLS = [
   { label: 'Amber Tint', value: 'rgba(217, 119, 6, 0.18)' },
   { label: 'White', value: '#FFFFFF' },
 ];
+
+const CANVAS_COLOR_PRESETS: { label: string; value: string }[] = [
+  { label: 'Crisp White', value: '#FEFEFE' },
+  { label: 'Warm Cream', value: '#FEFCE8' },
+  { label: 'Soft Paper', value: '#F1F5F9' },
+  { label: 'Sky Tint', value: '#EFF6FF' },
+  { label: 'Soft Mint', value: '#ECFDF5' },
+  { label: 'Soft Rose', value: '#FFF1F2' },
+  { label: 'Slate Chalkboard', value: '#1E293B' },
+  { label: 'Green Chalkboard', value: '#143326' },
+  { label: 'Deep Navy', value: '#172554' },
+  { label: 'Midnight Black', value: '#0F172A' },
+];
+
+function isCanvasHexDark(color: string): boolean {
+  const clean = color.replace('#', '').trim();
+  if (clean.length === 3) {
+    const r = parseInt(clean[0] + clean[0], 16);
+    const g = parseInt(clean[1] + clean[1], 16);
+    const b = parseInt(clean[2] + clean[2], 16);
+    return 0.299 * r + 0.587 * g + 0.114 * b < 140;
+  }
+  if (clean.length >= 6) {
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    return 0.299 * r + 0.587 * g + 0.114 * b < 140;
+  }
+  return false;
+}
 
 const SHAPE_CATEGORIES: { category: string; items: { kind: ShapeKind; label: string }[] }[] = [
   {
@@ -207,6 +241,7 @@ export default function App() {
   const [showShapeMenu, setShowShapeMenu] = useState(false);
   const [showMathToolsMenu, setShowMathToolsMenu] = useState(false);
   const [showPdfMenu, setShowPdfMenu] = useState(false);
+  const [showCanvasColorMenu, setShowCanvasColorMenu] = useState(false);
 
   const closeAllToolMenus = useCallback(() => {
     setShowPenMenu(false);
@@ -216,14 +251,46 @@ export default function App() {
     setShowMathToolsMenu(false);
     setShowGesturePopover(false);
     setShowPdfMenu(false);
+    setShowCanvasColorMenu(false);
   }, []);
 
   // Modals & modes
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      const saved = localStorage.getItem(THEME_STORAGE_KEY);
+      if (saved === 'dark' || saved === 'light') return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'light';
+  });
   const [presentMode, setPresentMode] = useState(false);
   const [showWebOverlay, setShowWebOverlay] = useState(false);
   const [showLibraryModal, setShowLibraryModal] = useState(false);
   const [insertModalTab, setInsertModalTab] = useState<InsertTab | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // ignore storage errors
+    }
+  }, [theme]);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      setPenColor((c) => {
+        const up = c.toUpperCase();
+        if (next === 'dark' && (up === '#0F172A' || up === '#000000')) return '#F8FAFC';
+        if (next === 'light' && (up === '#F8FAFC' || up === '#FFFFFF')) return '#0F172A';
+        return c;
+      });
+      return next;
+    });
+  }, []);
 
   // Firebase Auth & Libraries
   const [user, setUser] = useState<User | null>(null);
@@ -409,6 +476,60 @@ export default function App() {
       });
     },
     [currentSlideIdx],
+  );
+
+  const currentUsesThemeDefault =
+    !currentSlide?.backgroundColor ||
+    currentSlide.backgroundColor.trim().toUpperCase() === '#FFFFFF';
+  const currentCanvasDisplayColor = currentUsesThemeDefault
+    ? theme === 'dark' &&
+      currentSlide?.backgroundType !== 'pdf' &&
+      currentSlide?.backgroundType !== 'image'
+      ? '#182234'
+      : '#FFFFFF'
+    : currentSlide.backgroundColor;
+
+  const setSlideCanvasColor = useCallback(
+    (rawColor: string, applyToAll = false) => {
+      const normalized =
+        rawColor.trim().toUpperCase() === '#FFFFFF' && theme === 'dark' && !applyToAll
+          ? '#FFFFFF'
+          : rawColor;
+      const effectiveIsDark =
+        normalized.trim().toUpperCase() === '#FFFFFF'
+          ? theme === 'dark'
+          : isCanvasHexDark(normalized);
+
+      if (applyToAll) {
+        isDirtyRef.current = true;
+        setDeck((prevDeck) => {
+          setUndoStack((u) => [...u.slice(-24), prevDeck.slides]);
+          setRedoStack([]);
+          return {
+            ...prevDeck,
+            slides: prevDeck.slides.map((s) =>
+              s.backgroundType === 'pdf' || s.backgroundType === 'image'
+                ? s
+                : { ...s, backgroundColor: normalized },
+            ),
+            updatedAtMs: Date.now(),
+          };
+        });
+      } else {
+        handleSlideChange((prev) => ({
+          ...prev,
+          backgroundColor: normalized,
+        }));
+      }
+
+      setPenColor((c) => {
+        const up = c.toUpperCase();
+        if (effectiveIsDark && (up === '#0F172A' || up === '#000000')) return '#F8FAFC';
+        if (!effectiveIsDark && (up === '#F8FAFC' || up === '#FFFFFF')) return '#0F172A';
+        return c;
+      });
+    },
+    [handleSlideChange, theme],
   );
 
   const handleUndo = () => {
@@ -778,17 +899,17 @@ export default function App() {
   const isReadOnlyLink = deck.origin === 'cloud-link';
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-slate-50 text-slate-900 overflow-hidden">
+    <div className="h-screen w-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 overflow-hidden transition-colors">
       {/* Unified Single-Row Top Bar (48px, overflow-visible so dropdowns never clip) */}
       {!presentMode && (
-        <header className="h-12 px-3 bg-white border-b border-slate-200 flex items-center justify-between gap-2 shrink-0 z-30 overflow-visible">
+        <header className="h-12 px-3 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0 z-30 overflow-visible">
           {/* Left: Brand, Title, Origin Dot & Core Workspace Actions */}
           <div className="flex items-center gap-1.5 min-w-0">
-            <span className="font-serif-math text-base font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
+            <span className="font-serif-math text-base font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0">
               AxiomBoard
             </span>
 
-            <div className="h-5 w-[1px] bg-slate-200 mx-0.5 shrink-0" />
+            <div className="h-5 w-[1px] bg-slate-200 dark:bg-slate-700 mx-0.5 shrink-0" />
 
             <input
               value={deck.title}
@@ -797,7 +918,7 @@ export default function App() {
                 isDirtyRef.current = true;
                 setDeck((prev) => ({ ...prev, title: e.target.value, updatedAtMs: Date.now() }));
               }}
-              className="text-xs font-semibold text-slate-900 bg-slate-50/70 border border-transparent hover:border-slate-300 focus:border-blue-600 focus:bg-white rounded-lg px-2 py-1 focus:outline-none w-28 sm:w-36 xl:w-40 truncate"
+              className="text-xs font-semibold text-slate-900 dark:text-slate-100 bg-slate-50/70 dark:bg-slate-800/80 border border-transparent hover:border-slate-300 dark:hover:border-slate-600 focus:border-blue-600 focus:bg-white dark:focus:bg-slate-800 rounded-lg px-2 py-1 focus:outline-none w-28 sm:w-36 xl:w-40 truncate"
               title="Edit lesson title"
             />
             <span
@@ -821,46 +942,46 @@ export default function App() {
               }
             />
 
-            <div className="hidden md:block h-5 w-[1px] bg-slate-200 mx-0.5 shrink-0" />
+            <div className="hidden md:block h-5 w-[1px] bg-slate-200 dark:bg-slate-700 mx-0.5 shrink-0" />
 
-            <nav className="hidden md:flex items-center gap-0.5 text-xs font-medium text-slate-700 shrink-0">
+            <nav className="hidden md:flex items-center gap-0.5 text-xs font-medium text-slate-700 dark:text-slate-300 shrink-0">
               <button
                 type="button"
                 onClick={() => setShowLibraryModal(true)}
-                className="h-8 px-2 rounded-lg hover:bg-slate-100 hover:text-slate-900 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                className="h-8 px-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
                 title="Presentation Library & Files"
               >
-                <FolderOpen className="w-4 h-4 text-blue-700" />
+                <FolderOpen className="w-4 h-4 text-blue-700 dark:text-blue-400" />
                 <span className="hidden lg:inline">Library</span>
               </button>
               <button
                 type="button"
                 onClick={() => setInsertModalTab('graph')}
-                className="h-8 px-2 rounded-lg hover:bg-slate-100 hover:text-slate-900 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                className="h-8 px-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
                 title="Insert Graph, 3D Model, Table or Activity"
               >
-                <Box className="w-4 h-4 text-sky-700" />
+                <Box className="w-4 h-4 text-sky-700 dark:text-sky-400" />
                 <span className="hidden xl:inline">Math Tools</span>
               </button>
               <button
                 type="button"
                 onClick={() => setShowWebOverlay(true)}
-                className="h-8 px-2 rounded-lg hover:bg-slate-100 hover:text-slate-900 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                className="h-8 px-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
                 title="Ink Over External App or Webpage"
               >
-                <Globe className="w-4 h-4 text-emerald-700" />
+                <Globe className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
                 <span className="hidden xl:inline">Ink App</span>
               </button>
             </nav>
           </div>
 
-          {/* Right: Compact Board Tools, AI Math, Export, Account & Present */}
+          {/* Right: Compact Board Tools, Export, Theme, Account & Present */}
           <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={handleUndo}
               disabled={undoStack.length === 0 || isReadOnlyLink}
-              className="w-8 h-8 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg text-slate-800 disabled:opacity-35 inline-flex items-center justify-center"
+              className="w-8 h-8 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-slate-800 dark:text-slate-200 disabled:opacity-35 inline-flex items-center justify-center"
               title="Undo"
               aria-label="Undo"
             >
@@ -870,14 +991,14 @@ export default function App() {
               type="button"
               onClick={handleRedo}
               disabled={redoStack.length === 0 || isReadOnlyLink}
-              className="w-8 h-8 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg text-slate-800 disabled:opacity-35 inline-flex items-center justify-center"
+              className="w-8 h-8 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-slate-800 dark:text-slate-200 disabled:opacity-35 inline-flex items-center justify-center"
               title="Redo"
               aria-label="Redo"
             >
               <Redo2 className="w-4 h-4" />
             </button>
 
-            <div className="h-5 w-[1px] bg-slate-200 mx-0.5" />
+            <div className="h-5 w-[1px] bg-slate-200 dark:bg-slate-700 mx-0.5" />
 
             {/* Background Grid Selector */}
             <select
@@ -890,7 +1011,7 @@ export default function App() {
                   backgroundType: e.target.value as BackgroundType,
                 }))
               }
-              className="h-8 text-xs font-medium bg-white border border-slate-200 rounded-lg px-2 text-slate-700 focus:outline-none focus:border-blue-600 max-w-[116px]"
+              className="h-8 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 text-slate-700 dark:text-slate-200 focus:outline-none focus:border-blue-600 max-w-[116px]"
               title="Canvas Background Grid"
             >
               <option value="blank">Blank Canvas</option>
@@ -903,6 +1024,111 @@ export default function App() {
               {currentSlide.backgroundType === 'image' && <option value="image">Image Slide</option>}
             </select>
 
+            {/* Canvas Background Color Picker */}
+            {!isReadOnlyLink && (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !showCanvasColorMenu;
+                    closeAllToolMenus();
+                    setShowCanvasColorMenu(next);
+                  }}
+                  className={`h-8 px-2 border rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap ${
+                    showCanvasColorMenu
+                      ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-500 text-blue-900 dark:text-blue-200'
+                      : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200'
+                  }`}
+                  title="Change Canvas Color"
+                  aria-label="Change Canvas Color"
+                >
+                  <span
+                    className="w-3.5 h-3.5 rounded-full border border-slate-400/70 dark:border-slate-500 shrink-0"
+                    style={{ backgroundColor: currentCanvasDisplayColor }}
+                  />
+                  <Palette className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" />
+                </button>
+                {showCanvasColorMenu && (
+                  <div className="absolute right-0 mt-1.5 w-64 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-xl p-3.5 z-50 space-y-3 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-slate-900 dark:text-slate-100">
+                        Canvas Color
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSlideCanvasColor('#FFFFFF')}
+                        className={`px-2 py-0.5 rounded-md font-medium border transition-colors ${
+                          currentUsesThemeDefault
+                            ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-500 text-blue-800 dark:text-blue-200'
+                            : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                        title="Automatically follow Light / Dark mode"
+                      >
+                        Theme Auto
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-5 gap-2">
+                      {CANVAS_COLOR_PRESETS.map((preset) => {
+                        const isActive =
+                          !currentUsesThemeDefault &&
+                          currentSlide.backgroundColor?.toUpperCase() === preset.value.toUpperCase();
+                        return (
+                          <button
+                            key={preset.value}
+                            type="button"
+                            onClick={() => setSlideCanvasColor(preset.value)}
+                            style={{ backgroundColor: preset.value }}
+                            className={`w-9 h-9 rounded-xl border transition-transform hover:scale-105 ${
+                              isActive
+                                ? 'ring-2 ring-blue-600 ring-offset-2 dark:ring-offset-slate-900 border-blue-600'
+                                : 'border-slate-300 dark:border-slate-600'
+                            }`}
+                            title={preset.label}
+                            aria-label={preset.label}
+                          />
+                        );
+                      })}
+                    </div>
+
+                    <div className="pt-2 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2">
+                      <label className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-200 font-medium cursor-pointer">
+                        <input
+                          type="color"
+                          value={currentCanvasDisplayColor}
+                          onChange={(e) => {
+                            const picked = e.target.value;
+                            const safeVal =
+                              theme === 'dark' && picked.toUpperCase() === '#FFFFFF'
+                                ? '#FEFEFE'
+                                : picked;
+                            setSlideCanvasColor(safeVal);
+                          }}
+                          className="w-7 h-7 rounded cursor-pointer border border-slate-300 dark:border-slate-600 bg-transparent"
+                          title="Pick any custom canvas color"
+                        />
+                        <span>Custom</span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSlideCanvasColor(
+                            currentUsesThemeDefault ? '#FFFFFF' : currentSlide.backgroundColor,
+                            true,
+                          );
+                          setShowCanvasColorMenu(false);
+                          showToast('Applied canvas color to all slides');
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 font-medium"
+                      >
+                        Apply to All
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Import PDF */}
             {!isReadOnlyLink && (
               <div className="relative">
@@ -913,21 +1139,21 @@ export default function App() {
                     closeAllToolMenus();
                     setShowPdfMenu(next);
                   }}
-                  className="h-8 px-2 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg text-xs font-medium text-slate-800 inline-flex items-center gap-1 whitespace-nowrap"
+                  className="h-8 px-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-xs font-medium text-slate-800 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap"
                   title="Import PDF into Slideshow"
                 >
-                  <FileUp className="w-4 h-4 text-blue-700" />
+                  <FileUp className="w-4 h-4 text-blue-700 dark:text-blue-400" />
                   <span className="hidden sm:inline">PDF</span>
                 </button>
                 {showPdfMenu && (
-                  <div className="absolute right-0 mt-1.5 w-72 bg-white border border-slate-200 rounded-2xl shadow-xl p-2 z-50 space-y-1 text-sm">
+                  <div className="absolute right-0 mt-1.5 w-72 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-xl p-2 z-50 space-y-1 text-sm">
                     <button
                       type="button"
                       onClick={() => {
                         setShowPdfMenu(false);
                         pdfAppendInputRef.current?.click();
                       }}
-                      className="w-full text-left px-3.5 py-2.5 rounded-xl hover:bg-blue-50 hover:text-blue-900 font-medium"
+                      className="w-full text-left px-3.5 py-2.5 rounded-xl hover:bg-blue-50 dark:hover:bg-blue-950/60 hover:text-blue-900 dark:hover:text-blue-200 font-medium"
                     >
                       Append Pages to This Slideshow
                     </button>
@@ -937,7 +1163,7 @@ export default function App() {
                         setShowPdfMenu(false);
                         pdfReplaceInputRef.current?.click();
                       }}
-                      className="w-full text-left px-3.5 py-2.5 rounded-xl hover:bg-slate-100 text-slate-700 font-medium"
+                      className="w-full text-left px-3.5 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-medium"
                     >
                       Start New Slideshow from PDF
                     </button>
@@ -957,29 +1183,29 @@ export default function App() {
                 }}
                 className={`h-8 px-2 border rounded-lg text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap ${
                   showSymbolPopover
-                    ? 'bg-blue-50 border-blue-500 text-blue-900'
-                    : 'bg-white border-slate-200 hover:bg-slate-100 text-slate-800'
+                    ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-500 text-blue-900 dark:text-blue-200'
+                    : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200'
                 }`}
                 title="Insert Math Symbols"
               >
-                <Sigma className="w-4 h-4 text-blue-700" />
+                <Sigma className="w-4 h-4 text-blue-700 dark:text-blue-400" />
                 <span className="hidden 2xl:inline">Symbols</span>
               </button>
               {showSymbolPopover && (
-                <div className="absolute right-0 mt-1.5 w-96 bg-white border border-slate-200 rounded-2xl shadow-xl p-4 z-50 space-y-3">
-                  <div className="text-sm font-semibold text-slate-900">
+                <div className="absolute right-0 mt-1.5 w-96 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-xl p-4 z-50 space-y-3">
+                  <div className="text-sm font-semibold text-slate-900 dark:text-white">
                     Quick Math Symbols (Click to Insert)
                   </div>
                   {MATH_SYMBOL_GROUPS.map((g) => (
                     <div key={g.group}>
-                      <div className="text-xs text-slate-500 mb-1.5">{g.group}</div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400 mb-1.5">{g.group}</div>
                       <div className="flex flex-wrap gap-1.5">
                         {g.items.map((sym) => (
                           <button
                             key={sym.label}
                             type="button"
                             onClick={() => insertSymbolToBoard(sym.insert)}
-                            className="px-3 py-1.5 bg-slate-100 hover:bg-blue-100 hover:text-blue-900 rounded-lg text-sm font-mono-math"
+                            className="px-3 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-blue-100 dark:hover:bg-blue-900/60 hover:text-blue-900 dark:hover:text-blue-200 rounded-lg text-sm font-mono-math"
                           >
                             {sym.label}
                           </button>
@@ -1002,28 +1228,28 @@ export default function App() {
                 }}
                 className={`h-8 px-2 border rounded-lg text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap ${
                   virtualTools.ruler || virtualTools.protractor || virtualTools.compass || currentSlide.curtain?.enabled
-                    ? 'bg-sky-50 border-sky-500 text-sky-900'
-                    : 'bg-white border-slate-200 hover:bg-slate-100 text-slate-800'
+                    ? 'bg-sky-50 dark:bg-sky-950/60 border-sky-500 text-sky-900 dark:text-sky-200'
+                    : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200'
                 }`}
                 title="Geometry Instruments & Screen Shade"
               >
-                <Compass className="w-4 h-4 text-sky-700" />
+                <Compass className="w-4 h-4 text-sky-700 dark:text-sky-400" />
                 <span className="hidden 2xl:inline">Instruments</span>
               </button>
               {showMathToolsMenu && (
-                <div className="absolute right-0 mt-1.5 w-64 bg-white border border-slate-200 rounded-2xl shadow-xl p-2.5 z-50 space-y-1.5 text-sm">
+                <div className="absolute right-0 mt-1.5 w-64 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-xl p-2.5 z-50 space-y-1.5 text-sm">
                   <button
                     type="button"
                     onClick={() => {
                       setVirtualTools((t) => ({ ...t, ruler: !t.ruler }));
                       setShowMathToolsMenu(false);
                     }}
-                    className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-100 flex items-center justify-between"
+                    className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between"
                   >
                     <span className="inline-flex items-center gap-2.5 font-medium">
                       <Ruler className="w-4.5 h-4.5" /> Ruler
                     </span>
-                    <span className="text-xs text-slate-500">
+                    <span className="text-xs text-slate-500 dark:text-slate-400">
                       {virtualTools.ruler ? 'On' : 'Off'}
                     </span>
                   </button>
@@ -1033,12 +1259,12 @@ export default function App() {
                       setVirtualTools((t) => ({ ...t, protractor: !t.protractor }));
                       setShowMathToolsMenu(false);
                     }}
-                    className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-100 flex items-center justify-between"
+                    className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between"
                   >
                     <span className="inline-flex items-center gap-2.5 font-medium">
                       <CircleDot className="w-4.5 h-4.5" /> Protractor
                     </span>
-                    <span className="text-xs text-slate-500">
+                    <span className="text-xs text-slate-500 dark:text-slate-400">
                       {virtualTools.protractor ? 'On' : 'Off'}
                     </span>
                   </button>
@@ -1048,12 +1274,12 @@ export default function App() {
                       setVirtualTools((t) => ({ ...t, compass: !t.compass }));
                       setShowMathToolsMenu(false);
                     }}
-                    className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-100 flex items-center justify-between"
+                    className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between"
                   >
                     <span className="inline-flex items-center gap-2.5 font-medium">
                       <Compass className="w-4.5 h-4.5" /> Compass
                     </span>
-                    <span className="text-xs text-slate-500">
+                    <span className="text-xs text-slate-500 dark:text-slate-400">
                       {virtualTools.compass ? 'On' : 'Off'}
                     </span>
                   </button>
@@ -1070,12 +1296,12 @@ export default function App() {
                       }));
                       setShowMathToolsMenu(false);
                     }}
-                    className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-100 flex items-center justify-between"
+                    className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between"
                   >
                     <span className="inline-flex items-center gap-2.5 font-medium">
                       <EyeOff className="w-4.5 h-4.5" /> Screen Shade
                     </span>
-                    <span className="text-xs text-slate-500">
+                    <span className="text-xs text-slate-500 dark:text-slate-400">
                       {currentSlide.curtain?.enabled ? 'On' : 'Off'}
                     </span>
                   </button>
@@ -1094,17 +1320,17 @@ export default function App() {
                 }}
                 className={`h-8 px-2 border rounded-lg text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap ${
                   showGesturePopover
-                    ? 'bg-slate-100 border-slate-400 text-slate-900'
-                    : 'bg-white border-slate-200 hover:bg-slate-100 text-slate-800'
+                    ? 'bg-slate-100 dark:bg-slate-800 border-slate-400 dark:border-slate-500 text-slate-900 dark:text-white'
+                    : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200'
                 }`}
                 title="Touch, Stylus & Gesture Settings"
               >
-                <SlidersHorizontal className="w-4 h-4 text-slate-700" />
+                <SlidersHorizontal className="w-4 h-4 text-slate-700 dark:text-slate-300" />
                 <span className="hidden 2xl:inline">Gestures</span>
               </button>
               {showGesturePopover && (
-                <div className="absolute right-0 mt-1.5 w-80 bg-white border border-slate-200 rounded-2xl shadow-xl p-4 z-50 space-y-3 text-sm">
-                  <div className="font-semibold text-slate-900">Touch & Input Recognition</div>
+                <div className="absolute right-0 mt-1.5 w-80 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-xl p-4 z-50 space-y-3 text-sm">
+                  <div className="font-semibold text-slate-900 dark:text-white">Touch & Input Recognition</div>
                   <label className="flex items-start gap-2.5 cursor-pointer">
                     <input
                       type="checkbox"
@@ -1115,10 +1341,10 @@ export default function App() {
                       className="mt-1 w-4 h-4 accent-blue-700"
                     />
                     <span>
-                      <span className="font-medium text-slate-800 block">
+                      <span className="font-medium text-slate-800 dark:text-slate-200 block">
                         Stylus Inks / Finger Selects
                       </span>
-                      <span className="text-xs text-slate-500">
+                      <span className="text-xs text-slate-500 dark:text-slate-400">
                         Disable to allow multi-touch simultaneous writing with fingers.
                       </span>
                     </span>
@@ -1133,10 +1359,10 @@ export default function App() {
                       className="mt-1 w-4 h-4 accent-blue-700"
                     />
                     <span>
-                      <span className="font-medium text-slate-800 block">
+                      <span className="font-medium text-slate-800 dark:text-slate-200 block">
                         Palm / Closed-Fist Eraser
                       </span>
-                      <span className="text-xs text-slate-500">
+                      <span className="text-xs text-slate-500 dark:text-slate-400">
                         Broad touch contact automatically erases ink.
                       </span>
                     </span>
@@ -1154,10 +1380,10 @@ export default function App() {
                       className="mt-1 w-4 h-4 accent-blue-700"
                     />
                     <span>
-                      <span className="font-medium text-slate-800 block">
+                      <span className="font-medium text-slate-800 dark:text-slate-200 block">
                         Circle & Tap Center to Erase
                       </span>
-                      <span className="text-xs text-slate-500">
+                      <span className="text-xs text-slate-500 dark:text-slate-400">
                         Loop around strokes/objects then tap the center to clear all.
                       </span>
                     </span>
@@ -1172,10 +1398,10 @@ export default function App() {
                       className="mt-1 w-4 h-4 accent-blue-700"
                     />
                     <span>
-                      <span className="font-medium text-slate-800 block">
+                      <span className="font-medium text-slate-800 dark:text-slate-200 block">
                         Auto-Snap Freehand Shapes
                       </span>
-                      <span className="text-xs text-slate-500">
+                      <span className="text-xs text-slate-500 dark:text-slate-400">
                         Converts freehand lines, circles, triangles & rectangles into crisp shapes.
                       </span>
                     </span>
@@ -1184,17 +1410,28 @@ export default function App() {
               )}
             </div>
 
-            <div className="h-5 w-[1px] bg-slate-200 mx-0.5" />
+            <div className="h-5 w-[1px] bg-slate-200 dark:bg-slate-700 mx-0.5" />
+
+            {/* Light / Dark Mode Toggle */}
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="w-8 h-8 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-slate-700 dark:text-amber-300 inline-flex items-center justify-center transition-colors"
+              title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              aria-label={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            >
+              {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
 
             {/* Export PDF */}
             <button
               type="button"
               onClick={() => exportDeckToPdf(deck)}
-              className="h-8 px-2 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg text-xs font-medium text-slate-700 inline-flex items-center gap-1 whitespace-nowrap"
+              className="h-8 px-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap"
               title="Export Slideshow to PDF"
               aria-label="Export PDF"
             >
-              <FileDown className="w-4 h-4 text-slate-700" />
+              <FileDown className="w-4 h-4 text-slate-700 dark:text-slate-300" />
               <span className="hidden 2xl:inline">Export</span>
             </button>
 
@@ -1204,7 +1441,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleSavePersonalNow}
-                  className="h-8 px-2 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg text-xs font-medium text-slate-800 inline-flex items-center gap-1 whitespace-nowrap"
+                  className="h-8 px-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-xs font-medium text-slate-800 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap"
                   title={
                     syncStatus === 'saving'
                       ? 'Saving to Personal Library...'
@@ -1213,7 +1450,7 @@ export default function App() {
                         : 'Save Copy to Personal Library'
                   }
                 >
-                  <Save className="w-3.5 h-3.5 text-blue-700" />
+                  <Save className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
                   <span className="hidden xl:inline">
                     {syncStatus === 'saving'
                       ? 'Saving...'
@@ -1225,7 +1462,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setShowLibraryModal(true)}
-                  className="h-8 px-2 bg-slate-100 hover:bg-slate-200 rounded-lg text-xs font-medium text-slate-700 max-w-[92px] truncate"
+                  className="h-8 px-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-200 max-w-[92px] truncate"
                   title={user.email || ''}
                 >
                   {user.email?.split('@')[0] || user.displayName}
@@ -1235,10 +1472,10 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleSignIn}
-                className="h-8 px-2.5 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg text-xs font-medium text-slate-800 inline-flex items-center gap-1 whitespace-nowrap"
+                className="h-8 px-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-xs font-medium text-slate-800 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap"
                 title="Teacher Google Sign In"
               >
-                <LogIn className="w-3.5 h-3.5 text-blue-700" />
+                <LogIn className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
                 <span className="hidden lg:inline">Sign In</span>
               </button>
             )}
@@ -1264,7 +1501,7 @@ export default function App() {
       <div className="flex-1 relative flex min-h-0 overflow-hidden">
         {/* Left Drawing Toolbar (Available in BOTH Edit Mode and Present Mode!) */}
         {!isReadOnlyLink && (
-          <aside className="w-[82px] bg-white border-r border-slate-200 flex flex-col items-center py-1.5 gap-0.5 z-30 shrink-0">
+          <aside className="w-[82px] bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col items-center py-1.5 gap-0.5 z-30 shrink-0">
             <ToolButton
               active={toolMode === 'select'}
               onClick={() => {
@@ -1303,9 +1540,9 @@ export default function App() {
                 icon={penType === 'highlighter' ? Highlighter : Pen}
               />
               {showPenMenu && (
-                <div className="absolute left-[80px] top-0 w-72 bg-white border border-slate-200 rounded-2xl shadow-2xl p-4 z-50 space-y-4">
+                <div className="absolute left-[80px] top-0 w-72 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-4 z-50 space-y-4">
                   <div>
-                    <div className="text-xs font-semibold text-slate-500 mb-2">Pen Type</div>
+                    <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-2">Pen Type</div>
                     <div className="grid grid-cols-2 gap-2">
                       {(
                         [
@@ -1325,7 +1562,7 @@ export default function App() {
                           className={`px-3 py-2.5 rounded-xl text-sm font-medium ${
                             penType === pt.id
                               ? 'bg-blue-700 text-white'
-                              : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                              : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
                           }`}
                         >
                           {pt.label}
@@ -1334,7 +1571,7 @@ export default function App() {
                     </div>
                   </div>
                   <div>
-                    <div className="text-xs font-semibold text-slate-500 mb-2">Ink Color</div>
+                    <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-2">Ink Color</div>
                     <div className="flex flex-wrap gap-2 items-center">
                       {PEN_COLORS.map((c) => (
                         <button
@@ -1343,7 +1580,7 @@ export default function App() {
                           onClick={() => setPenColor(c)}
                           style={{ backgroundColor: c }}
                           className={`w-8 h-8 rounded-full border ${
-                            penColor === c ? 'ring-2 ring-blue-600 ring-offset-2' : 'border-slate-300'
+                            penColor === c ? 'ring-2 ring-blue-600 ring-offset-2 dark:ring-offset-slate-900' : 'border-slate-300 dark:border-slate-600'
                           }`}
                         />
                       ))}
@@ -1351,13 +1588,13 @@ export default function App() {
                         type="color"
                         value={penColor}
                         onChange={(e) => setPenColor(e.target.value)}
-                        className="w-8 h-8 rounded-lg cursor-pointer border border-slate-300"
+                        className="w-8 h-8 rounded-lg cursor-pointer border border-slate-300 dark:border-slate-600"
                         title="Custom ink color"
                       />
                     </div>
                   </div>
                   <div>
-                    <div className="text-xs font-semibold text-slate-500 mb-2">Pen Size</div>
+                    <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-2">Pen Size</div>
                     <div className="grid grid-cols-5 gap-2">
                       {PEN_SIZES.map((sz) => (
                         <button
@@ -1370,7 +1607,7 @@ export default function App() {
                           className={`py-2 rounded-xl flex flex-col items-center justify-center gap-1 border text-xs font-mono-math ${
                             penSize === sz
                               ? 'bg-blue-700 text-white border-blue-700'
-                              : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                              : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
                           }`}
                           title={`${sz}px`}
                         >
@@ -1379,7 +1616,7 @@ export default function App() {
                             style={{
                               width: Math.min(18, Math.max(4, sz)),
                               height: Math.min(18, Math.max(4, sz)),
-                              backgroundColor: penSize === sz ? '#FFFFFF' : '#0F172A',
+                              backgroundColor: penSize === sz || theme === 'dark' ? '#FFFFFF' : '#0F172A',
                             }}
                           />
                           <span>{sz}</span>
@@ -1407,9 +1644,9 @@ export default function App() {
                 icon={Eraser}
               />
               {showEraserMenu && (
-                <div className="absolute left-[80px] top-0 w-80 bg-white border border-slate-200 rounded-2xl shadow-2xl p-4 z-50 space-y-4">
+                <div className="absolute left-[80px] top-0 w-80 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-4 z-50 space-y-4">
                   <div>
-                    <div className="text-xs font-semibold text-slate-500 mb-2">Eraser Size</div>
+                    <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-2">Eraser Size</div>
                     <div className="flex items-center justify-between gap-1.5">
                       {ERASER_SIZES.map((sz, idx) => {
                         const dia = 9 + idx * 5;
@@ -1425,7 +1662,7 @@ export default function App() {
                             className={`w-11 h-11 rounded-full flex items-center justify-center border transition-colors ${
                               active
                                 ? 'bg-blue-700 border-blue-700'
-                                : 'bg-slate-50 border-slate-200 hover:bg-slate-100'
+                                : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
                             }`}
                             title={`Eraser diameter ${sz}px`}
                             aria-label={`Eraser size ${idx + 1}`}
@@ -1435,7 +1672,7 @@ export default function App() {
                               style={{
                                 width: dia,
                                 height: dia,
-                                borderColor: active ? '#FFFFFF' : '#334155',
+                                borderColor: active || theme === 'dark' ? '#FFFFFF' : '#334155',
                                 backgroundColor: active ? 'rgba(255,255,255,0.28)' : 'transparent',
                               }}
                             />
@@ -1443,7 +1680,7 @@ export default function App() {
                         );
                       })}
                     </div>
-                    <p className="text-xs text-slate-500 mt-2.5">
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-2.5">
                       Drag to erase ink, or circle around strokes &amp; objects and tap the center to erase everything inside.
                     </p>
                   </div>
@@ -1456,7 +1693,7 @@ export default function App() {
                       }
                       setShowEraserMenu(false);
                     }}
-                    className="w-full px-3 py-2.5 border border-red-200 text-red-700 hover:bg-red-50 rounded-xl text-sm font-medium"
+                    className="w-full px-3 py-2.5 border border-red-200 dark:border-red-900/70 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 rounded-xl text-sm font-medium"
                   >
                     Clear All Ink on Slide
                   </button>
@@ -1482,21 +1719,41 @@ export default function App() {
               icon={Trash2}
             />
 
-            {/* Quick Clear Objects Button on Left Bar (Shapes, Lines, Text, Equations, etc.) */}
+            {/* Quick Clear Objects Button on Left Bar (only clears unlocked objects) */}
             <ToolButton
               active={false}
               onClick={() => {
                 closeAllToolMenus();
-                setSelectedElementId(null);
                 if (currentSlide.elements.length === 0) {
+                  setSelectedElementId(null);
                   showToast('No objects on this slide to clear.');
                   return;
                 }
-                handleSlideChange((prev) => ({ ...prev, elements: [] }), true);
-                showToast('Cleared all shapes, lines, and objects (tap Undo to restore)');
+                const unlockedCount = currentSlide.elements.filter((el) => !el.locked).length;
+                if (unlockedCount === 0) {
+                  showToast('All objects on this slide are locked.');
+                  return;
+                }
+                const selectedEl = currentSlide.elements.find((el) => el.id === selectedElementId);
+                if (!selectedEl?.locked) {
+                  setSelectedElementId(null);
+                }
+                const lockedCount = currentSlide.elements.length - unlockedCount;
+                handleSlideChange(
+                  (prev) => ({
+                    ...prev,
+                    elements: prev.elements.filter((el) => Boolean(el.locked)),
+                  }),
+                  true,
+                );
+                showToast(
+                  lockedCount > 0
+                    ? `Cleared ${unlockedCount} unlocked object${unlockedCount === 1 ? '' : 's'} (${lockedCount} locked kept)`
+                    : 'Cleared all unlocked objects (tap Undo to restore)',
+                );
               }}
               label="Clear Obj"
-              tooltip="Clear All Shapes, Lines, Text & Objects on Slide"
+              tooltip="Clear Unlocked Shapes, Lines, Text & Objects on Slide"
               icon={SquareX}
             />
 
@@ -1516,7 +1773,7 @@ export default function App() {
                 icon={Shapes}
               />
               {showShapeMenu && (
-                <div className="absolute left-[80px] top-0 w-64 bg-white border border-slate-200 rounded-2xl shadow-2xl p-3 z-50 space-y-3 max-h-[75vh] overflow-y-auto">
+                <div className="absolute left-[80px] top-0 w-64 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-3 z-50 space-y-3 max-h-[75vh] overflow-y-auto">
                   {SHAPE_CATEGORIES.map((group) => (
                     <div key={group.category}>
                       <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 px-2 mb-1">
@@ -1535,7 +1792,7 @@ export default function App() {
                             className={`w-full text-left px-3 py-2 rounded-xl text-sm font-medium ${
                               shapeKind === opt.kind && toolMode === 'shape'
                                 ? 'bg-blue-700 text-white'
-                                : 'text-slate-700 hover:bg-slate-100'
+                                : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
                             }`}
                           >
                             {opt.label}
@@ -1571,7 +1828,7 @@ export default function App() {
               icon={CircleDot}
             />
 
-            <div className="w-10 h-[1px] bg-slate-200 my-1" />
+            <div className="w-10 h-[1px] bg-slate-200 dark:bg-slate-700 my-1" />
 
             <ToolButton
               active={false}
@@ -1582,6 +1839,16 @@ export default function App() {
               label="Insert"
               tooltip="Insert 3D Model / Graph / Sorting Game / Media"
               icon={Box}
+            />
+            <ToolButton
+              active={showWebOverlay}
+              onClick={() => {
+                closeAllToolMenus();
+                setShowWebOverlay(true);
+              }}
+              label="InkOver"
+              tooltip="Ink Over External App or Webpage"
+              icon={Globe}
             />
           </aside>
         )}
@@ -1607,38 +1874,42 @@ export default function App() {
             onStartCanvasInteraction={closeAllToolMenus}
             selectedStrokeIds={selectedStrokeIds}
             onSelectStrokes={setSelectedStrokeIds}
+            darkMode={theme === 'dark'}
           />
 
           {/* Quick Floating Color & Discrete Size Strip (Pen / Shape) — Available in Edit & Present Mode */}
           {!isReadOnlyLink && (toolMode === 'pen' || toolMode === 'shape') && (
-            <div className="absolute top-3 left-3 z-20 bg-white/95 border border-slate-200 rounded-2xl shadow-md px-3.5 py-2 flex items-center gap-2">
-              {PEN_COLORS.slice(0, 7).map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => setPenColor(c)}
-                  style={{ backgroundColor: c }}
-                  className={`w-7 h-7 rounded-full border ${
-                    penColor === c ? 'ring-2 ring-blue-600 ring-offset-2' : 'border-slate-300'
-                  }`}
-                  title={`Ink color ${c}`}
-                />
-              ))}
+            <div className="absolute top-3 left-3 z-20 bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-md px-3.5 py-2 flex items-center gap-2">
+              {PEN_COLORS.slice(0, 7).map((rawC, idx) => {
+                const c = theme === 'dark' && idx === 0 ? '#F8FAFC' : rawC;
+                return (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setPenColor(c)}
+                    style={{ backgroundColor: c }}
+                    className={`w-7 h-7 rounded-full border ${
+                      penColor === c ? 'ring-2 ring-blue-600 ring-offset-2 dark:ring-offset-slate-900' : 'border-slate-300 dark:border-slate-600'
+                    }`}
+                    title={`Ink color ${c}`}
+                  />
+                );
+              })}
               <input
                 type="color"
                 value={penColor}
                 onChange={(e) => setPenColor(e.target.value)}
-                className="w-7 h-7 rounded-lg cursor-pointer border border-slate-300"
+                className="w-7 h-7 rounded-lg cursor-pointer border border-slate-300 dark:border-slate-600"
                 title="Custom ink color"
               />
-              <div className="h-6 w-[1px] bg-slate-200 mx-0.5" />
+              <div className="h-6 w-[1px] bg-slate-200 dark:bg-slate-700 mx-0.5" />
               {PEN_SIZES.map((sz) => (
                 <button
                   key={sz}
                   type="button"
                   onClick={() => setPenSize(sz)}
                   className={`w-8 h-8 rounded-lg flex items-center justify-center ${
-                    penSize === sz ? 'bg-blue-700' : 'hover:bg-slate-100'
+                    penSize === sz ? 'bg-blue-700' : 'hover:bg-slate-100 dark:hover:bg-slate-800'
                   }`}
                   title={`Size ${sz}px`}
                 >
@@ -1647,12 +1918,12 @@ export default function App() {
                     style={{
                       width: Math.min(16, Math.max(4, sz)),
                       height: Math.min(16, Math.max(4, sz)),
-                      backgroundColor: penSize === sz ? '#FFFFFF' : '#334155',
+                      backgroundColor: penSize === sz || theme === 'dark' ? '#FFFFFF' : '#334155',
                     }}
                   />
                 </button>
               ))}
-              <div className="h-6 w-[1px] bg-slate-200 mx-0.5" />
+              <div className="h-6 w-[1px] bg-slate-200 dark:bg-slate-700 mx-0.5" />
               <button
                 type="button"
                 onClick={() => {
@@ -1661,8 +1932,8 @@ export default function App() {
                 }}
                 className={`px-3 py-1.5 rounded-lg text-sm font-medium ${
                   penType === 'highlighter'
-                    ? 'bg-amber-100 text-amber-900'
-                    : 'text-slate-700 hover:bg-slate-100'
+                    ? 'bg-amber-100 dark:bg-amber-900/60 text-amber-900 dark:text-amber-200'
+                    : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
                 }`}
               >
                 {penType === 'highlighter' ? 'Highlighter' : 'Pen'}
@@ -1674,10 +1945,10 @@ export default function App() {
                   setSelectedStrokeIds([]);
                   setToolMode('eraser');
                 }}
-                className="px-3 py-1.5 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-100 inline-flex items-center gap-1.5"
+                className="px-3 py-1.5 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
                 title="Switch to Eraser"
               >
-                <Eraser className="w-4 h-4 text-slate-600" />
+                <Eraser className="w-4 h-4 text-slate-600 dark:text-slate-300" />
                 <span>Eraser</span>
               </button>
             </div>
@@ -1685,8 +1956,8 @@ export default function App() {
 
           {/* Quick Floating Eraser Circles Strip — Available in Edit & Present Mode */}
           {!isReadOnlyLink && toolMode === 'eraser' && (
-            <div className="absolute top-3 left-3 z-20 bg-white/95 border border-slate-200 rounded-2xl shadow-md px-3.5 py-2 flex items-center gap-2">
-              <span className="text-sm font-semibold text-slate-500 mr-0.5">Eraser:</span>
+            <div className="absolute top-3 left-3 z-20 bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-md px-3.5 py-2 flex items-center gap-2">
+              <span className="text-sm font-semibold text-slate-500 dark:text-slate-400 mr-0.5">Eraser:</span>
               {ERASER_SIZES.map((sz, idx) => {
                 const dia = 8 + idx * 5;
                 const active = eraserSize === sz;
@@ -1696,7 +1967,7 @@ export default function App() {
                     type="button"
                     onClick={() => setEraserSize(sz)}
                     className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors ${
-                      active ? 'bg-blue-700 shadow-sm' : 'hover:bg-slate-100'
+                      active ? 'bg-blue-700 shadow-sm' : 'hover:bg-slate-100 dark:hover:bg-slate-800'
                     }`}
                     title={`Eraser diameter ${sz}px (draw a loop anytime to circle-erase)`}
                     aria-label={`Eraser size ${idx + 1}`}
@@ -1706,24 +1977,24 @@ export default function App() {
                       style={{
                         width: dia,
                         height: dia,
-                        borderColor: active ? '#FFFFFF' : '#334155',
+                        borderColor: active || theme === 'dark' ? '#FFFFFF' : '#334155',
                         backgroundColor: active ? 'rgba(255,255,255,0.28)' : 'rgba(51,65,85,0.08)',
                       }}
                     />
                   </button>
                 );
               })}
-              <div className="h-6 w-[1px] bg-slate-200 mx-0.5" />
+              <div className="h-6 w-[1px] bg-slate-200 dark:bg-slate-700 mx-0.5" />
               <button
                 type="button"
                 onClick={() => {
                   closeAllToolMenus();
                   setToolMode('pen');
                 }}
-                className="px-3 py-1.5 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-100 inline-flex items-center gap-1.5"
+                className="px-3 py-1.5 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
                 title="Switch back to Pen"
               >
-                <Pen className="w-4 h-4 text-blue-700" />
+                <Pen className="w-4 h-4 text-blue-700 dark:text-blue-400" />
                 <span>Pen</span>
               </button>
             </div>
@@ -1733,7 +2004,7 @@ export default function App() {
           {!isReadOnlyLink && selectedElement && selectedElement.kind === 'text' && (
             <div
               onPointerDown={(e) => e.stopPropagation()}
-              className="absolute top-3 right-3 z-20 flex flex-wrap items-center gap-2 bg-white/95 border border-slate-200 rounded-2xl shadow-md px-3.5 py-2 max-w-[92vw]"
+              className="absolute top-3 right-3 z-20 flex flex-wrap items-center gap-2 bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-md px-3.5 py-2 max-w-[92vw]"
             >
               <select
                 value={selectedElement.fontFamily}
@@ -1752,7 +2023,7 @@ export default function App() {
                     TEXT_FONT_OPTIONS.find((f) => f.value === selectedElement.fontFamily)
                       ?.cssFamily,
                 }}
-                className="text-sm bg-transparent focus:outline-none max-w-[150px]"
+                className="text-sm bg-transparent dark:text-slate-100 focus:outline-none max-w-[150px]"
                 title="Text Font"
               >
                 {TEXT_FONT_OPTIONS.map((opt) => (
@@ -1776,7 +2047,7 @@ export default function App() {
                     ),
                   }))
                 }
-                className="w-14 text-sm font-mono-math text-center border-l border-slate-200 pl-1"
+                className="w-14 text-sm font-mono-math text-center bg-transparent border-l border-slate-200 dark:border-slate-700 pl-1"
                 title="Font Size (or drag bottom-right corner on board)"
               />
               <button
@@ -1791,7 +2062,7 @@ export default function App() {
                     ),
                   }))
                 }
-                className={`p-2 rounded-lg ${selectedElement.bold ? 'bg-slate-200' : 'hover:bg-slate-100'}`}
+                className={`p-2 rounded-lg ${selectedElement.bold ? 'bg-slate-200 dark:bg-slate-700' : 'hover:bg-slate-100 dark:hover:bg-slate-800'}`}
                 title="Bold"
               >
                 <Bold className="w-4.5 h-4.5" />
@@ -1808,7 +2079,7 @@ export default function App() {
                     ),
                   }))
                 }
-                className={`p-2 rounded-lg ${selectedElement.italic ? 'bg-slate-200' : 'hover:bg-slate-100'}`}
+                className={`p-2 rounded-lg ${selectedElement.italic ? 'bg-slate-200 dark:bg-slate-700' : 'hover:bg-slate-100 dark:hover:bg-slate-800'}`}
                 title="Italic"
               >
                 <Italic className="w-4.5 h-4.5" />
@@ -1825,35 +2096,38 @@ export default function App() {
                     ),
                   }))
                 }
-                className={`p-2 rounded-lg ${selectedElement.underline ? 'bg-slate-200' : 'hover:bg-slate-100'}`}
+                className={`p-2 rounded-lg ${selectedElement.underline ? 'bg-slate-200 dark:bg-slate-700' : 'hover:bg-slate-100 dark:hover:bg-slate-800'}`}
                 title="Underline"
               >
                 <Underline className="w-4.5 h-4.5" />
               </button>
-              <div className="h-5 w-[1px] bg-slate-200 mx-0.5" />
-              {PEN_COLORS.slice(0, 7).map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() =>
-                    handleSlideChange((prev) => ({
-                      ...prev,
-                      elements: prev.elements.map((el) =>
-                        el.id === selectedElement.id && el.kind === 'text'
-                          ? { ...el, color: c }
-                          : el,
-                      ),
-                    }))
-                  }
-                  style={{ backgroundColor: c }}
-                  className={`w-6 h-6 rounded-full border ${
-                    selectedElement.color === c
-                      ? 'ring-2 ring-blue-600 ring-offset-1'
-                      : 'border-slate-300'
-                  }`}
-                  title={`Text color ${c}`}
-                />
-              ))}
+              <div className="h-5 w-[1px] bg-slate-200 dark:bg-slate-700 mx-0.5" />
+              {PEN_COLORS.slice(0, 7).map((rawC, idx) => {
+                const c = theme === 'dark' && idx === 0 ? '#F8FAFC' : rawC;
+                return (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() =>
+                      handleSlideChange((prev) => ({
+                        ...prev,
+                        elements: prev.elements.map((el) =>
+                          el.id === selectedElement.id && el.kind === 'text'
+                            ? { ...el, color: c }
+                            : el,
+                        ),
+                      }))
+                    }
+                    style={{ backgroundColor: c }}
+                    className={`w-6 h-6 rounded-full border ${
+                      selectedElement.color === c
+                        ? 'ring-2 ring-blue-600 ring-offset-1 dark:ring-offset-slate-900'
+                        : 'border-slate-300 dark:border-slate-600'
+                    }`}
+                    title={`Text color ${c}`}
+                  />
+                );
+              })}
               <input
                 type="color"
                 value={selectedElement.color}
@@ -1867,7 +2141,7 @@ export default function App() {
                     ),
                   }))
                 }
-                className="w-6 h-6 rounded cursor-pointer border border-slate-300"
+                className="w-6 h-6 rounded cursor-pointer border border-slate-300 dark:border-slate-600"
                 title="Custom text color"
               />
             </div>
@@ -1879,6 +2153,7 @@ export default function App() {
             selectedElement.kind === 'shape' && (
               <ShapeInspectorBar
                 shape={selectedElement}
+                isDark={theme === 'dark'}
                 onChange={(patch) =>
                   handleSlideChange(
                     (prev) => ({
@@ -1895,32 +2170,32 @@ export default function App() {
               />
             )}
 
-          {/* Present Mode Floating Classroom Bar (Smart-Board Sized with Full Tools, Undo/Redo, Fit Width) */}
+          {/* Present Mode Floating Classroom Bar (Single-Row Smart-Board Controls) */}
           {presentMode && (
-            <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-40 bg-slate-900 text-white border border-slate-700 rounded-2xl shadow-2xl px-4 py-2.5 flex flex-wrap items-center justify-center gap-2 max-w-[96vw]">
+            <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-40 bg-slate-900 text-white border border-slate-700 rounded-2xl shadow-2xl px-3 py-1.5 flex flex-nowrap items-center justify-center gap-1 w-max max-w-[calc(100%-1.5rem)] whitespace-nowrap">
               <button
                 type="button"
                 disabled={currentSlideIdx === 0}
                 onClick={() => setCurrentSlideIdx((i) => Math.max(0, i - 1))}
-                className="p-2.5 rounded-xl hover:bg-slate-800 disabled:opacity-35"
+                className="p-2 rounded-xl hover:bg-slate-800 disabled:opacity-35 shrink-0"
                 title="Previous Slide"
               >
                 <ArrowLeft className="w-5 h-5" />
               </button>
-              <span className="text-sm font-mono-math px-2 tabular-nums whitespace-nowrap">
+              <span className="text-sm font-mono-math px-1.5 tabular-nums whitespace-nowrap shrink-0">
                 {currentSlideIdx + 1} / {deck.slides.length}
               </span>
               <button
                 type="button"
                 disabled={currentSlideIdx >= deck.slides.length - 1}
                 onClick={() => setCurrentSlideIdx((i) => Math.min(deck.slides.length - 1, i + 1))}
-                className="p-2.5 rounded-xl hover:bg-slate-800 disabled:opacity-35"
+                className="p-2 rounded-xl hover:bg-slate-800 disabled:opacity-35 shrink-0"
                 title="Next Slide"
               >
                 <ArrowRight className="w-5 h-5" />
               </button>
 
-              <div className="h-6 w-[1px] bg-slate-700 mx-1" />
+              <div className="h-6 w-[1px] bg-slate-700 mx-0.5 shrink-0" />
 
               {!isReadOnlyLink && (
                 <>
@@ -1928,7 +2203,7 @@ export default function App() {
                     type="button"
                     onClick={handleUndo}
                     disabled={undoStack.length === 0}
-                    className="px-3 py-2 rounded-xl hover:bg-slate-800 disabled:opacity-35 inline-flex items-center gap-1.5 text-sm font-medium whitespace-nowrap"
+                    className="px-2.5 py-2 rounded-xl hover:bg-slate-800 disabled:opacity-35 inline-flex items-center gap-1.5 text-sm font-medium whitespace-nowrap shrink-0"
                     title="Undo"
                   >
                     <Undo2 className="w-5 h-5" />
@@ -1938,17 +2213,17 @@ export default function App() {
                     type="button"
                     onClick={handleRedo}
                     disabled={redoStack.length === 0}
-                    className="px-3 py-2 rounded-xl hover:bg-slate-800 disabled:opacity-35 inline-flex items-center gap-1.5 text-sm font-medium whitespace-nowrap"
+                    className="px-2.5 py-2 rounded-xl hover:bg-slate-800 disabled:opacity-35 inline-flex items-center gap-1.5 text-sm font-medium whitespace-nowrap shrink-0"
                     title="Redo"
                   >
                     <Redo2 className="w-5 h-5" />
                     <span className="hidden lg:inline">Redo</span>
                   </button>
 
-                  <div className="h-6 w-[1px] bg-slate-700 mx-1" />
+                  <div className="h-6 w-[1px] bg-slate-700 mx-0.5 shrink-0" />
 
                   {/* Present Mode Quick Symbols (bottom-up popover) */}
-                  <div className="relative">
+                  <div className="relative shrink-0">
                     <button
                       type="button"
                       onClick={() => {
@@ -1956,7 +2231,7 @@ export default function App() {
                         closeAllToolMenus();
                         setShowSymbolPopover(next);
                       }}
-                      className={`px-3 py-2 rounded-xl inline-flex items-center gap-1.5 text-sm font-medium whitespace-nowrap ${
+                      className={`px-2.5 py-2 rounded-xl inline-flex items-center gap-1.5 text-sm font-medium whitespace-nowrap ${
                         showSymbolPopover ? 'bg-blue-600' : 'hover:bg-slate-800'
                       }`}
                       title="Insert Math Symbol"
@@ -1965,20 +2240,20 @@ export default function App() {
                       <span className="hidden xl:inline">Symbols</span>
                     </button>
                     {showSymbolPopover && (
-                      <div className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 w-96 bg-white text-slate-900 border border-slate-200 rounded-2xl shadow-2xl p-4 z-50 space-y-3">
-                        <div className="text-sm font-semibold text-slate-900">
+                      <div className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 w-96 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-4 z-50 space-y-3 whitespace-normal">
+                        <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                           Quick Math Symbols (Click to Insert)
                         </div>
                         {MATH_SYMBOL_GROUPS.map((g) => (
                           <div key={g.group}>
-                            <div className="text-xs text-slate-500 mb-1.5">{g.group}</div>
+                            <div className="text-xs text-slate-500 dark:text-slate-400 mb-1.5">{g.group}</div>
                             <div className="flex flex-wrap gap-1.5">
                               {g.items.map((sym) => (
                                 <button
                                   key={sym.label}
                                   type="button"
                                   onClick={() => insertSymbolToBoard(sym.insert)}
-                                  className="px-3 py-1.5 bg-slate-100 hover:bg-blue-100 hover:text-blue-900 rounded-lg text-sm font-mono-math"
+                                  className="px-3 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-blue-100 dark:hover:bg-blue-900/50 hover:text-blue-900 dark:hover:text-blue-200 rounded-lg text-sm font-mono-math"
                                 >
                                   {sym.label}
                                 </button>
@@ -1991,7 +2266,7 @@ export default function App() {
                   </div>
 
                   {/* Present Mode Instruments (bottom-up popover) */}
-                  <div className="relative">
+                  <div className="relative shrink-0">
                     <button
                       type="button"
                       onClick={() => {
@@ -1999,7 +2274,7 @@ export default function App() {
                         closeAllToolMenus();
                         setShowMathToolsMenu(next);
                       }}
-                      className={`px-3 py-2 rounded-xl inline-flex items-center gap-1.5 text-sm font-medium whitespace-nowrap ${
+                      className={`px-2.5 py-2 rounded-xl inline-flex items-center gap-1.5 text-sm font-medium whitespace-nowrap ${
                         virtualTools.ruler || virtualTools.protractor || virtualTools.compass || currentSlide.curtain?.enabled
                           ? 'bg-sky-600'
                           : 'hover:bg-slate-800'
@@ -2010,19 +2285,19 @@ export default function App() {
                       <span className="hidden xl:inline">Instruments</span>
                     </button>
                     {showMathToolsMenu && (
-                      <div className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 w-64 bg-white text-slate-900 border border-slate-200 rounded-2xl shadow-2xl p-2.5 z-50 space-y-1.5 text-sm">
+                      <div className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 w-64 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-2.5 z-50 space-y-1.5 text-sm">
                         <button
                           type="button"
                           onClick={() => {
                             setVirtualTools((t) => ({ ...t, ruler: !t.ruler }));
                             setShowMathToolsMenu(false);
                           }}
-                          className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-100 flex items-center justify-between"
+                          className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between"
                         >
                           <span className="inline-flex items-center gap-2.5 font-medium">
                             <Ruler className="w-4.5 h-4.5" /> Ruler
                           </span>
-                          <span className="text-xs text-slate-500">
+                          <span className="text-xs text-slate-500 dark:text-slate-400">
                             {virtualTools.ruler ? 'On' : 'Off'}
                           </span>
                         </button>
@@ -2032,12 +2307,12 @@ export default function App() {
                             setVirtualTools((t) => ({ ...t, protractor: !t.protractor }));
                             setShowMathToolsMenu(false);
                           }}
-                          className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-100 flex items-center justify-between"
+                          className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between"
                         >
                           <span className="inline-flex items-center gap-2.5 font-medium">
                             <CircleDot className="w-4.5 h-4.5" /> Protractor
                           </span>
-                          <span className="text-xs text-slate-500">
+                          <span className="text-xs text-slate-500 dark:text-slate-400">
                             {virtualTools.protractor ? 'On' : 'Off'}
                           </span>
                         </button>
@@ -2047,12 +2322,12 @@ export default function App() {
                             setVirtualTools((t) => ({ ...t, compass: !t.compass }));
                             setShowMathToolsMenu(false);
                           }}
-                          className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-100 flex items-center justify-between"
+                          className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between"
                         >
                           <span className="inline-flex items-center gap-2.5 font-medium">
                             <Compass className="w-4.5 h-4.5" /> Compass
                           </span>
-                          <span className="text-xs text-slate-500">
+                          <span className="text-xs text-slate-500 dark:text-slate-400">
                             {virtualTools.compass ? 'On' : 'Off'}
                           </span>
                         </button>
@@ -2069,12 +2344,12 @@ export default function App() {
                             }));
                             setShowMathToolsMenu(false);
                           }}
-                          className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-100 flex items-center justify-between"
+                          className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between"
                         >
                           <span className="inline-flex items-center gap-2.5 font-medium">
                             <EyeOff className="w-4.5 h-4.5" /> Screen Shade
                           </span>
-                          <span className="text-xs text-slate-500">
+                          <span className="text-xs text-slate-500 dark:text-slate-400">
                             {currentSlide.curtain?.enabled ? 'On' : 'Off'}
                           </span>
                         </button>
@@ -2084,21 +2359,21 @@ export default function App() {
                 </>
               )}
 
-              <div className="h-6 w-[1px] bg-slate-700 mx-1" />
+              <div className="h-6 w-[1px] bg-slate-700 mx-0.5 shrink-0" />
 
               <button
                 type="button"
                 onClick={fitWidthToViewport}
-                className="px-3 py-2 rounded-xl hover:bg-slate-800 inline-flex items-center gap-1.5 text-sm font-medium whitespace-nowrap"
+                className="px-2.5 py-2 rounded-xl hover:bg-slate-800 inline-flex items-center gap-1.5 text-sm font-medium whitespace-nowrap shrink-0"
                 title="Fit Slide Horizontally to Screen"
               >
                 <MoveHorizontal className="w-5 h-5" />
-                <span className="hidden md:inline">Fit Width</span>
+                <span className="hidden lg:inline">Fit Width</span>
               </button>
               <button
                 type="button"
                 onClick={fitBoardToViewport}
-                className="p-2.5 rounded-xl hover:bg-slate-800"
+                className="p-2 rounded-xl hover:bg-slate-800 shrink-0"
                 title="Fit Whole Page to Screen"
               >
                 <Maximize2 className="w-5 h-5" />
@@ -2116,7 +2391,7 @@ export default function App() {
                     },
                   }))
                 }
-                className={`p-2.5 rounded-xl ${
+                className={`p-2 rounded-xl shrink-0 ${
                   currentSlide.curtain?.enabled ? 'bg-sky-600' : 'hover:bg-slate-800'
                 }`}
                 title="Toggle Screen Shade"
@@ -2124,7 +2399,114 @@ export default function App() {
                 <EyeOff className="w-5 h-5" />
               </button>
 
-              <div className="h-6 w-[1px] bg-slate-700 mx-1" />
+              {!isReadOnlyLink && (
+                <div className="relative shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !showCanvasColorMenu;
+                      closeAllToolMenus();
+                      setShowCanvasColorMenu(next);
+                    }}
+                    className={`p-2 rounded-xl inline-flex items-center justify-center shrink-0 ${
+                      showCanvasColorMenu ? 'bg-blue-600' : 'hover:bg-slate-800'
+                    }`}
+                    title="Change Canvas Color"
+                    aria-label="Change Canvas Color"
+                  >
+                    <span
+                      className="w-4.5 h-4.5 rounded-full border-2 border-slate-300"
+                      style={{ backgroundColor: currentCanvasDisplayColor }}
+                    />
+                  </button>
+                  {showCanvasColorMenu && (
+                    <div className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 w-64 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-3.5 z-50 space-y-3 text-xs whitespace-normal">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-slate-900 dark:text-slate-100">
+                          Canvas Color
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSlideCanvasColor('#FFFFFF')}
+                          className={`px-2 py-0.5 rounded-md font-medium border transition-colors ${
+                            currentUsesThemeDefault
+                              ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-500 text-blue-800 dark:text-blue-200'
+                              : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          Theme Auto
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-5 gap-2">
+                        {CANVAS_COLOR_PRESETS.map((preset) => {
+                          const isActive =
+                            !currentUsesThemeDefault &&
+                            currentSlide.backgroundColor?.toUpperCase() === preset.value.toUpperCase();
+                          return (
+                            <button
+                              key={preset.value}
+                              type="button"
+                              onClick={() => setSlideCanvasColor(preset.value)}
+                              style={{ backgroundColor: preset.value }}
+                              className={`w-9 h-9 rounded-xl border transition-transform hover:scale-105 ${
+                                isActive
+                                  ? 'ring-2 ring-blue-600 ring-offset-2 dark:ring-offset-slate-900 border-blue-600'
+                                  : 'border-slate-300 dark:border-slate-600'
+                              }`}
+                              title={preset.label}
+                              aria-label={preset.label}
+                            />
+                          );
+                        })}
+                      </div>
+                      <div className="pt-2 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2">
+                        <label className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-200 font-medium cursor-pointer">
+                          <input
+                            type="color"
+                            value={currentCanvasDisplayColor}
+                            onChange={(e) => {
+                              const picked = e.target.value;
+                              const safeVal =
+                                theme === 'dark' && picked.toUpperCase() === '#FFFFFF'
+                                  ? '#FEFEFE'
+                                  : picked;
+                              setSlideCanvasColor(safeVal);
+                            }}
+                            className="w-7 h-7 rounded cursor-pointer border border-slate-300 dark:border-slate-600 bg-transparent"
+                          />
+                          <span>Custom</span>
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSlideCanvasColor(
+                              currentUsesThemeDefault ? '#FFFFFF' : currentSlide.backgroundColor,
+                              true,
+                            );
+                            setShowCanvasColorMenu(false);
+                            showToast('Applied canvas color to all slides');
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 font-medium"
+                        >
+                          Apply to All
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className="p-2 rounded-xl hover:bg-slate-800 text-amber-300 shrink-0"
+                title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+                aria-label={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              >
+                {theme === 'dark' ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
+              </button>
+
+              <div className="h-6 w-[1px] bg-slate-700 mx-0.5 shrink-0" />
 
               <button
                 type="button"
@@ -2132,7 +2514,7 @@ export default function App() {
                   closeAllToolMenus();
                   setPresentMode(false);
                 }}
-                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 rounded-xl text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 rounded-xl text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 <Minimize2 className="w-4.5 h-4.5" />
                 Exit
@@ -2144,22 +2526,22 @@ export default function App() {
           {!presentMode && (
             <div
               onPointerDown={(e) => e.stopPropagation()}
-              className="absolute bottom-3 right-3 z-20 bg-white/95 backdrop-blur-sm border border-slate-200 rounded-xl shadow-md px-1.5 py-1 flex items-center gap-1 text-xs"
+              className="absolute bottom-3 right-3 z-20 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border border-slate-200 dark:border-slate-700 rounded-xl shadow-md px-1.5 py-1 flex items-center gap-1 text-xs"
             >
               <button
                 type="button"
                 onClick={fitWidthToViewport}
-                className="px-2 py-1 hover:bg-slate-100 rounded-lg font-medium text-slate-700 inline-flex items-center gap-1 whitespace-nowrap"
+                className="px-2 py-1 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap"
                 title="Fit Slide Horizontally to Screen Width"
               >
-                <MoveHorizontal className="w-3.5 h-3.5 text-blue-700" />
+                <MoveHorizontal className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
                 <span>Fit Width</span>
               </button>
-              <div className="h-4 w-[1px] bg-slate-200" />
+              <div className="h-4 w-[1px] bg-slate-200 dark:bg-slate-700" />
               <button
                 type="button"
                 onClick={() => zoomByFactor(0.85)}
-                className="p-1 hover:bg-slate-100 rounded-lg text-slate-700"
+                className="p-1 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg text-slate-700 dark:text-slate-200"
                 title="Zoom Out"
               >
                 <ZoomOut className="w-3.5 h-3.5" />
@@ -2167,7 +2549,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={fitBoardToViewport}
-                className="px-1.5 py-1 font-mono-math text-slate-700 hover:bg-slate-100 rounded-lg tabular-nums"
+                className="px-1.5 py-1 font-mono-math text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg tabular-nums"
                 title="Fit Whole Page to Screen"
               >
                 {Math.round(viewport.scale * 100)}%
@@ -2175,7 +2557,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => zoomByFactor(1.15)}
-                className="p-1 hover:bg-slate-100 rounded-lg text-slate-700"
+                className="p-1 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg text-slate-700 dark:text-slate-200"
                 title="Zoom In"
               >
                 <ZoomIn className="w-3.5 h-3.5" />
@@ -2185,8 +2567,8 @@ export default function App() {
 
           {/* Read-Only Cloud Link Banner */}
           {isReadOnlyLink && (
-            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 bg-white border border-slate-300 rounded-xl shadow-md px-4 py-2 flex items-center gap-3 text-sm">
-              <span className="font-medium text-slate-700">
+            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl shadow-md px-4 py-2 flex items-center gap-3 text-sm">
+              <span className="font-medium text-slate-700 dark:text-slate-200">
                 Viewing shared class notes ({deck.authorName || 'Teacher'})
               </span>
               {user ? (
@@ -2213,10 +2595,10 @@ export default function App() {
 
       {/* Compact Bottom Slide Strip (Edit Mode, 48px) */}
       {!presentMode && (
-        <footer className="h-12 px-3 bg-white border-t border-slate-200 flex items-center justify-between gap-3 shrink-0 z-20">
+        <footer className="h-12 px-3 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0 z-20">
           <div className="flex items-center gap-2.5 min-w-0">
             {/* Bottom-Left Quick Prev / Next Navigation */}
-            <div className="flex items-center gap-0.5 border border-slate-200 rounded-lg px-1 py-0.5 bg-slate-50 shrink-0">
+            <div className="flex items-center gap-0.5 border border-slate-200 dark:border-slate-700 rounded-lg px-1 py-0.5 bg-slate-50 dark:bg-slate-800 shrink-0">
               <button
                 type="button"
                 disabled={currentSlideIdx === 0}
@@ -2224,12 +2606,12 @@ export default function App() {
                   setCurrentSlideIdx((i) => Math.max(0, i - 1));
                   setSelectedElementId(null);
                 }}
-                className="p-1 hover:bg-white rounded-md disabled:opacity-35 text-slate-700"
+                className="p-1 hover:bg-white dark:hover:bg-slate-700 rounded-md disabled:opacity-35 text-slate-700 dark:text-slate-200"
                 title="Previous Slide"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
-              <span className="text-xs font-mono-math text-slate-700 px-1.5 tabular-nums whitespace-nowrap">
+              <span className="text-xs font-mono-math text-slate-700 dark:text-slate-200 px-1.5 tabular-nums whitespace-nowrap">
                 {currentSlideIdx + 1} / {deck.slides.length}
               </span>
               <button
@@ -2239,7 +2621,7 @@ export default function App() {
                   setCurrentSlideIdx((i) => Math.min(deck.slides.length - 1, i + 1));
                   setSelectedElementId(null);
                 }}
-                className="p-1 hover:bg-white rounded-md disabled:opacity-35 text-slate-700"
+                className="p-1 hover:bg-white dark:hover:bg-slate-700 rounded-md disabled:opacity-35 text-slate-700 dark:text-slate-200"
                 title="Next Slide"
               >
                 <ChevronRight className="w-4 h-4" />
@@ -2336,7 +2718,7 @@ export default function App() {
                     } ${
                       idx === currentSlideIdx
                         ? 'bg-blue-700 text-white'
-                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
                     } ${isDraggingThis ? 'opacity-45 scale-95' : ''} ${
                       isDropHere && dragSlideIdx !== null && dragSlideIdx < idx
                         ? 'border-r-4 border-r-blue-600 ring-2 ring-blue-500/40'
@@ -2365,7 +2747,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={addSlide}
-                className="h-8 px-3 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1 whitespace-nowrap"
+                className="h-8 px-3 bg-slate-900 dark:bg-blue-700 hover:bg-slate-800 dark:hover:bg-blue-600 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1 whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Add Slide
@@ -2373,7 +2755,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={duplicateSlide}
-                className="w-8 h-8 border border-slate-200 hover:bg-slate-100 rounded-lg text-slate-700 inline-flex items-center justify-center"
+                className="w-8 h-8 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg text-slate-700 dark:text-slate-200 inline-flex items-center justify-center"
                 title="Duplicate Slide"
               >
                 <CopyPlus className="w-4 h-4" />
@@ -2382,7 +2764,7 @@ export default function App() {
                 type="button"
                 disabled={deck.slides.length <= 1}
                 onClick={deleteCurrentSlide}
-                className="w-8 h-8 border border-slate-200 hover:bg-red-50 hover:text-red-700 disabled:opacity-35 rounded-lg text-slate-700 inline-flex items-center justify-center"
+                className="w-8 h-8 border border-slate-200 dark:border-slate-700 hover:bg-red-50 dark:hover:bg-red-950/60 hover:text-red-700 dark:hover:text-red-400 disabled:opacity-35 rounded-lg text-slate-700 dark:text-slate-200 inline-flex items-center justify-center"
                 title="Delete Slide"
               >
                 <Trash2 className="w-4 h-4" />
@@ -2668,9 +3050,11 @@ export default function App() {
 
 function ShapeInspectorBar({
   shape,
+  isDark = false,
   onChange,
 }: {
   shape: ShapeElement;
+  isDark?: boolean;
   onChange: (patch: Partial<ShapeElement>) => void;
 }) {
   const isLine = isLineShapeKind(shape.shapeKind);
@@ -2683,28 +3067,31 @@ function ShapeInspectorBar({
   return (
     <div
       onPointerDown={(e) => e.stopPropagation()}
-      className="absolute top-3 right-3 z-20 bg-white/95 border border-slate-200 rounded-2xl shadow-lg px-4 py-2 flex flex-wrap items-center gap-2.5 text-sm max-w-[880px]"
+      className="absolute top-3 right-3 z-20 bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-lg px-4 py-2 flex flex-wrap items-center gap-2.5 text-sm max-w-[880px]"
     >
       {/* Outline Color */}
       <div className="flex items-center gap-1.5">
-        <span className="text-xs font-semibold text-slate-500 mr-0.5">Stroke:</span>
-        {PEN_COLORS.slice(0, 7).map((c) => (
-          <button
-            key={c}
-            type="button"
-            onClick={() => onChange({ strokeColor: c })}
-            style={{ backgroundColor: c }}
-            className={`w-6 h-6 rounded-full border ${
-              shape.strokeColor === c ? 'ring-2 ring-blue-600 ring-offset-1' : 'border-slate-300'
-            }`}
-            title={`Stroke color ${c}`}
-          />
-        ))}
+        <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 mr-0.5">Stroke:</span>
+        {PEN_COLORS.slice(0, 7).map((rawC, idx) => {
+          const c = isDark && idx === 0 ? '#F8FAFC' : rawC;
+          return (
+            <button
+              key={c}
+              type="button"
+              onClick={() => onChange({ strokeColor: c })}
+              style={{ backgroundColor: c }}
+              className={`w-6 h-6 rounded-full border ${
+                shape.strokeColor === c ? 'ring-2 ring-blue-600 ring-offset-1 dark:ring-offset-slate-900' : 'border-slate-300 dark:border-slate-600'
+              }`}
+              title={`Stroke color ${c}`}
+            />
+          );
+        })}
         <input
           type="color"
           value={shape.strokeColor}
           onChange={(e) => onChange({ strokeColor: e.target.value })}
-          className="w-6 h-6 rounded cursor-pointer border border-slate-300"
+          className="w-6 h-6 rounded cursor-pointer border border-slate-300 dark:border-slate-600"
           title="Custom stroke color"
         />
       </div>
@@ -2712,19 +3099,19 @@ function ShapeInspectorBar({
       {/* Fill Color (for 2D Shapes) */}
       {!isLine && (
         <>
-          <div className="h-5 w-[1px] bg-slate-200" />
+          <div className="h-5 w-[1px] bg-slate-200 dark:bg-slate-700" />
           <div className="flex items-center gap-1.5">
-            <span className="text-xs font-semibold text-slate-500 mr-0.5">Fill:</span>
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 mr-0.5">Fill:</span>
             {SHAPE_FILLS.map((f) => (
               <button
                 key={f.label}
                 type="button"
                 onClick={() => onChange({ fillColor: f.value })}
                 style={{
-                  backgroundColor: f.value === 'transparent' ? '#F8FAFC' : f.value,
+                  backgroundColor: f.value === 'transparent' ? (isDark ? '#1E293B' : '#F8FAFC') : f.value,
                 }}
                 className={`w-6 h-6 rounded border text-xs flex items-center justify-center ${
-                  shape.fillColor === f.value ? 'ring-2 ring-blue-600 ring-offset-1' : 'border-slate-300'
+                  shape.fillColor === f.value ? 'ring-2 ring-blue-600 ring-offset-1 dark:ring-offset-slate-900' : 'border-slate-300 dark:border-slate-600'
                 }`}
                 title={`Fill: ${f.label}`}
               >
@@ -2735,7 +3122,7 @@ function ShapeInspectorBar({
         </>
       )}
 
-      <div className="h-5 w-[1px] bg-slate-200" />
+      <div className="h-5 w-[1px] bg-slate-200 dark:bg-slate-700" />
 
       {/* Outline Thickness */}
       <div className="flex items-center gap-1">
@@ -2747,7 +3134,7 @@ function ShapeInspectorBar({
             className={`px-2 py-1 rounded-lg font-mono-math text-xs ${
               shape.strokeWidth === w
                 ? 'bg-blue-700 text-white'
-                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
             }`}
             title={`Stroke thickness ${w}px`}
           >
@@ -2756,10 +3143,10 @@ function ShapeInspectorBar({
         ))}
       </div>
 
-      <div className="h-5 w-[1px] bg-slate-200" />
+      <div className="h-5 w-[1px] bg-slate-200 dark:bg-slate-700" />
 
       {/* Solid / Dashed / Dotted */}
-      <div className="flex items-center bg-slate-100 rounded-xl p-0.5">
+      <div className="flex items-center bg-slate-100 dark:bg-slate-800 rounded-xl p-0.5">
         {(['solid', 'dashed', 'dotted'] as const).map((styleOpt) => (
           <button
             key={styleOpt}
@@ -2771,7 +3158,7 @@ function ShapeInspectorBar({
               })
             }
             className={`px-2.5 py-1 rounded-lg text-xs capitalize font-medium ${
-              lineStyle === styleOpt ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+              lineStyle === styleOpt ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm' : 'text-slate-600 dark:text-slate-300'
             }`}
           >
             {styleOpt}
@@ -2782,7 +3169,7 @@ function ShapeInspectorBar({
       {/* Line-specific Arrowheads + Length/Angle Readout */}
       {isLine ? (
         <>
-          <div className="h-5 w-[1px] bg-slate-200" />
+          <div className="h-5 w-[1px] bg-slate-200 dark:bg-slate-700" />
           <div className="flex items-center gap-1.5">
             <button
               type="button"
@@ -2790,7 +3177,7 @@ function ShapeInspectorBar({
               className={`px-2.5 py-1 rounded-lg text-xs font-medium border ${
                 startArrow
                   ? 'bg-blue-700 text-white border-blue-700'
-                  : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                  : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700'
               }`}
               title="Toggle arrow on start endpoint"
             >
@@ -2802,25 +3189,25 @@ function ShapeInspectorBar({
               className={`px-2.5 py-1 rounded-lg text-xs font-medium border ${
                 endArrow
                   ? 'bg-blue-700 text-white border-blue-700'
-                  : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                  : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700'
               }`}
               title="Toggle arrow on end endpoint"
             >
               End →
             </button>
           </div>
-          <span className="text-xs font-mono-math text-slate-500 ml-0.5">
+          <span className="text-xs font-mono-math text-slate-500 dark:text-slate-400 ml-0.5">
             {lineLength}px · {lineAngle}°
           </span>
         </>
       ) : (
         <>
-          <div className="h-5 w-[1px] bg-slate-200" />
+          <div className="h-5 w-[1px] bg-slate-200 dark:bg-slate-700" />
           <div className="flex items-center gap-1">
             <button
               type="button"
               onClick={() => onChange({ rotation: (((shape.rotation || 0) - 15) % 360 + 360) % 360 })}
-              className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-mono-math"
+              className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-mono-math"
               title="Rotate -15°"
             >
               -15°
@@ -2828,7 +3215,7 @@ function ShapeInspectorBar({
             <button
               type="button"
               onClick={() => onChange({ rotation: 0 })}
-              className="px-2 py-1 rounded-lg hover:bg-slate-100 text-xs font-mono-math text-slate-700"
+              className="px-2 py-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-mono-math text-slate-700 dark:text-slate-200"
               title="Reset rotation to 0°"
             >
               {Math.round(shape.rotation || 0)}°
@@ -2836,7 +3223,7 @@ function ShapeInspectorBar({
             <button
               type="button"
               onClick={() => onChange({ rotation: ((shape.rotation || 0) + 15) % 360 })}
-              className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-mono-math"
+              className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-mono-math"
               title="Rotate +15°"
             >
               +15°
@@ -2867,10 +3254,10 @@ function ToolButton({
       onClick={onClick}
       title={tooltip || label}
       aria-label={tooltip || label}
-      className={`w-16 h-[46px] rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors ${
+      className={`w-16 h-[43px] rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors ${
         active
           ? 'bg-blue-700 text-white shadow-sm'
-          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
       }`}
     >
       <Icon className="w-5 h-5" />

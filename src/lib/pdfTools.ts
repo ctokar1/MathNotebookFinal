@@ -53,6 +53,34 @@ export async function importPdfAsSlides(file: File): Promise<Slide[]> {
   return slides;
 }
 
+function isExportColorDark(color: string): boolean {
+  const clean = color.replace('#', '').trim();
+  if (clean.length === 3) {
+    const r = parseInt(clean[0] + clean[0], 16);
+    const g = parseInt(clean[1] + clean[1], 16);
+    const b = parseInt(clean[2] + clean[2], 16);
+    return 0.299 * r + 0.587 * g + 0.114 * b < 140;
+  }
+  if (clean.length >= 6) {
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    return 0.299 * r + 0.587 * g + 0.114 * b < 140;
+  }
+  return false;
+}
+
+function adaptExportColor(color: string, isDarkBg: boolean): string {
+  const up = color.trim().toUpperCase();
+  if (isDarkBg) {
+    if (up === '#0F172A' || up === '#000000' || up === '#000' || up === '#111827' || up === '#1E293B') {
+      return '#F1F5F9';
+    }
+    if (up === '#1D4ED8') return '#60A5FA';
+  }
+  return color;
+}
+
 /**
  * Renders a single slide onto an offscreen 1280x720 canvas for PNG or PDF export.
  */
@@ -62,12 +90,18 @@ export async function renderSlideToCanvas(slide: Slide, width = 1280, height = 7
   canvas.height = height;
   const ctx = canvas.getContext('2d')!;
 
+  const bgColor = slide.backgroundColor || '#FFFFFF';
+  const isDarkBg =
+    slide.backgroundType !== 'pdf' &&
+    slide.backgroundType !== 'image' &&
+    isExportColorDark(bgColor);
+
   // 1. Background fill
-  ctx.fillStyle = slide.backgroundColor || '#FFFFFF';
+  ctx.fillStyle = bgColor;
   ctx.fillRect(0, 0, width, height);
 
   // 2. Background grid / math paper
-  drawBackgroundPattern(ctx, slide.backgroundType, width, height);
+  drawBackgroundPattern(ctx, slide.backgroundType, width, height, isDarkBg);
 
   // 3. Background PDF or image asset (aligned top-left just like WhiteboardCanvas object-contain object-top)
   if (slide.backgroundAsset && (slide.backgroundType === 'pdf' || slide.backgroundType === 'image')) {
@@ -87,7 +121,8 @@ export async function renderSlideToCanvas(slide: Slide, width = 1280, height = 7
         ctx.rotate((el.rotation * Math.PI) / 180);
         ctx.translate(-cx, -cy);
       }
-      ctx.strokeStyle = el.strokeColor;
+      const strokeColor = adaptExportColor(el.strokeColor, isDarkBg);
+      ctx.strokeStyle = strokeColor;
       ctx.lineWidth = el.strokeWidth;
       ctx.fillStyle = el.fillColor || 'transparent';
       if (el.lineStyle === 'dotted') ctx.setLineDash([2, 6]);
@@ -147,7 +182,7 @@ export async function renderSlideToCanvas(slide: Slide, width = 1280, height = 7
         const showStart = el.startArrow ?? el.shapeKind === 'double-arrow';
         const showEnd = el.endArrow ?? (el.shapeKind === 'arrow' || el.shapeKind === 'double-arrow');
         ctx.setLineDash([]);
-        ctx.fillStyle = el.strokeColor;
+        ctx.fillStyle = strokeColor;
         const headLen = Math.max(10, el.strokeWidth * 3);
         const angle = Math.atan2(y2 - y1, x2 - x1);
         if (showEnd) {
@@ -169,7 +204,8 @@ export async function renderSlideToCanvas(slide: Slide, width = 1280, height = 7
         }
       }
     } else if (el.kind === 'text') {
-      ctx.fillStyle = el.color;
+      const textCol = adaptExportColor(el.color, isDarkBg);
+      ctx.fillStyle = textCol;
       const family = getTextFontCss(el.fontFamily);
       ctx.font = `${el.bold ? 'bold ' : ''}${el.italic ? 'italic ' : ''}${el.fontSize}px ${family}`;
       ctx.textBaseline = 'top';
@@ -179,7 +215,7 @@ export async function renderSlideToCanvas(slide: Slide, width = 1280, height = 7
         ctx.fillText(line, el.x + 8, ly, el.w - 16);
         if (el.underline && line.length > 0) {
           const lineW = Math.min(el.w - 16, ctx.measureText(line).width);
-          ctx.strokeStyle = el.color;
+          ctx.strokeStyle = textCol;
           ctx.lineWidth = Math.max(1, el.fontSize * 0.06);
           ctx.beginPath();
           ctx.moveTo(el.x + 8, ly + el.fontSize * 1.05);
@@ -345,7 +381,7 @@ export async function renderSlideToCanvas(slide: Slide, width = 1280, height = 7
     if (s.points.length < 2) continue;
     ctx.save();
     ctx.globalAlpha = s.opacity;
-    ctx.strokeStyle = s.color;
+    ctx.strokeStyle = s.penType === 'laser' ? s.color : adaptExportColor(s.color, isDarkBg);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     if (s.penType === 'chalk') {
@@ -369,11 +405,12 @@ function drawBackgroundPattern(
   type: Slide['backgroundType'],
   width: number,
   height: number,
+  isDarkBg = false,
 ) {
   ctx.save();
   if (type === 'grid' || type === 'coordinate') {
     const step = 32;
-    ctx.strokeStyle = '#E2E8F0';
+    ctx.strokeStyle = isDarkBg ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.10)';
     ctx.lineWidth = 1;
     for (let x = 0; x <= width; x += step) {
       ctx.beginPath();
@@ -389,7 +426,7 @@ function drawBackgroundPattern(
     }
     if (type === 'coordinate') {
       const originY = height >= 720 ? 360 : height / 2;
-      ctx.strokeStyle = '#64748B';
+      ctx.strokeStyle = isDarkBg ? 'rgba(226, 232, 240, 0.65)' : 'rgba(71, 85, 105, 0.72)';
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(width / 2, 0);
@@ -399,7 +436,7 @@ function drawBackgroundPattern(
       ctx.stroke();
     }
   } else if (type === 'lined') {
-    ctx.strokeStyle = '#DBEAFE';
+    ctx.strokeStyle = isDarkBg ? 'rgba(147, 197, 253, 0.24)' : 'rgba(59, 130, 246, 0.20)';
     ctx.lineWidth = 1;
     for (let y = 48; y <= height; y += 34) {
       ctx.beginPath();
@@ -408,7 +445,7 @@ function drawBackgroundPattern(
       ctx.stroke();
     }
   } else if (type === 'isometric') {
-    ctx.fillStyle = '#CBD5E1';
+    ctx.fillStyle = isDarkBg ? 'rgba(255, 255, 255, 0.28)' : 'rgba(100, 116, 139, 0.35)';
     for (let y = 24; y < height; y += 28) {
       const offset = (Math.round(y / 28) % 2) * 16;
       for (let x = 24 + offset; x < width; x += 32) {
@@ -418,7 +455,7 @@ function drawBackgroundPattern(
   } else if (type === 'polar') {
     const cx = width / 2;
     const cy = height >= 720 ? 360 : height / 2;
-    ctx.strokeStyle = '#E2E8F0';
+    ctx.strokeStyle = isDarkBg ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.10)';
     ctx.lineWidth = 1;
     for (let r = 48; r < Math.max(width, height); r += 48) {
       ctx.beginPath();
