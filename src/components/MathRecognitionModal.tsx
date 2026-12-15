@@ -1,6 +1,6 @@
 import { Calculator, Eye, LineChart, Loader2, Sparkles, Type, Wand2, X } from 'lucide-react';
 import type { MathRecognitionResult } from '../types/board';
-import { MathRenderer } from './MathRenderer';
+import { MathRenderer, RichMathText } from './MathRenderer';
 
 interface MathRecognitionModalProps {
   loading: boolean;
@@ -91,17 +91,29 @@ export function MathRecognitionModal({
               </div>
 
               {result.isSolvable && result.solution && (
-                <div className="border border-emerald-200 bg-emerald-50/60 rounded-xl p-4 space-y-2">
-                  <div className="text-xs font-semibold text-emerald-800">Solution</div>
-                  <div className="text-lg font-semibold text-emerald-950 font-mono-math">
-                    {result.solution}
+                <div className="border border-emerald-200 bg-emerald-50/70 rounded-xl p-4 space-y-3">
+                  <div>
+                    <div className="text-xs font-semibold text-emerald-800 mb-1">Solution</div>
+                    <div className="text-lg font-semibold text-emerald-950">
+                      <RichMathText text={result.solution} preferMath />
+                    </div>
                   </div>
                   {result.steps?.length > 0 && (
-                    <ol className="text-sm text-slate-700 space-y-1 list-decimal list-inside pt-1">
-                      {result.steps.map((st, idx) => (
-                        <li key={idx}>{st}</li>
-                      ))}
-                    </ol>
+                    <div className="pt-2 border-t border-emerald-200/70 space-y-2">
+                      <div className="text-xs font-semibold text-slate-600">Step-by-Step Guide</div>
+                      <ol className="space-y-2">
+                        {result.steps.map((st, idx) => (
+                          <li key={idx} className="flex items-start gap-2.5 text-sm text-slate-800">
+                            <span className="mt-1 w-5 h-5 rounded-full bg-emerald-700 text-white text-xs font-semibold inline-flex items-center justify-center shrink-0">
+                              {idx + 1}
+                            </span>
+                            <div className="flex-1 min-w-0">
+                              <RichMathText text={st} />
+                            </div>
+                          </li>
+                        ))}
+                      </ol>
+                    </div>
                   )}
                 </div>
               )}

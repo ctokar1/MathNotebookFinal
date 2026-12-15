@@ -1,6 +1,6 @@
 import { Eye, EyeOff } from 'lucide-react';
 import type { RevealCardElement } from '../types/board';
-import { MathRenderer } from './MathRenderer';
+import { MathRenderer, RichMathText } from './MathRenderer';
 
 interface RevealCardWidgetProps {
   element: RevealCardElement;
@@ -33,7 +33,9 @@ export function RevealCardWidget({ element, onUpdate }: RevealCardWidgetProps) {
       </div>
 
       <div className="flex-1 p-3.5 flex flex-col justify-between gap-2 overflow-auto">
-        <p className="text-sm font-medium text-slate-800 leading-snug">{element.prompt}</p>
+        <div className="text-sm font-medium text-slate-800 leading-snug">
+          <RichMathText text={element.prompt} />
+        </div>
 
         <button
           type="button"
@@ -52,7 +54,7 @@ export function RevealCardWidget({ element, onUpdate }: RevealCardWidgetProps) {
                 {element.answerLatex ? (
                   <MathRenderer latex={element.answerLatex} />
                 ) : (
-                  element.answerText
+                  <RichMathText text={element.answerText} preferMath />
                 )}
               </div>
             </div>

@@ -3012,6 +3012,7 @@ export default function App() {
             setToolMode('select');
           }}
           onInsertRevealCard={(res) => {
+            const promptMath = (res.latex || res.recognizedText || '').trim();
             insertBoardElement({
               id: createId('rev'),
               kind: 'reveal',
@@ -3019,7 +3020,7 @@ export default function App() {
               y: 180,
               w: 400,
               h: 170,
-              prompt: `Solve: ${res.recognizedText}`,
+              prompt: promptMath ? `Solve: $${promptMath}$` : 'Solve:',
               answerLatex: res.solution,
               answerText: res.solution,
               revealed: false,

@@ -70,17 +70,26 @@ async function startServer() {
 
       const isFast = mode === 'fast';
       const prompt = isFast
-        ? 'Transcribe the handwritten math or text in this image into JSON: recognizedText (plain text with ^ and sqrt()), latex (KaTeX without $), category (equation|expression|geometry|text), isSolvable (boolean), solution (concise final answer or ""), steps ([]), graphExpression (RHS in x if y=f(x) else ""). Be concise and exact.'
+        ? [
+            'Transcribe the handwritten math or text in this image into JSON:',
+            '- recognizedText: clean readable plain text.',
+            '- latex: KaTeX-compatible LaTeX without $ signs (always use \\frac{a}{b} for stacked fractions, ^{...} for exponents, \\sqrt{...} for roots).',
+            '- category: equation | expression | geometry | text.',
+            '- isSolvable: boolean (true if equation/expression can be solved or simplified).',
+            '- solution: concise final answer as clean KaTeX LaTeX WITHOUT $ signs (e.g. "x = \\frac{5}{2}" or "x = 3,\\; x = -2"). Never use *, **, or sqrt(). Empty string if not solvable.',
+            '- steps: if isSolvable, 2-4 short student-friendly high school steps in plain English with all math wrapped in $...$ using stacked fractions ($\\frac{a}{b}$), real exponents ($x^{2}$), and roots ($\\sqrt{x}$). Example: "Divide both sides by $2$: $x = \\frac{5}{2}$". Never use programming syntax like *, **, sqrt(), or raw a/b fractions. Else [].',
+            '- graphExpression: RHS in x if graphable as y=f(x), else "".',
+          ].join('\n')
         : [
-            'You are a high school mathematics handwriting recognizer.',
+            'You are a high school mathematics teacher helping students read clear whiteboard solutions.',
             `Mode hint: ${mode}.`,
-            'Transcribe the handwritten ink accurately and concisely into JSON:',
-            '- recognizedText: clean plain text (^ for exponents, sqrt() for roots).',
-            '- latex: KaTeX-compatible LaTeX without $ signs.',
+            'Transcribe the handwritten ink accurately and return JSON:',
+            '- recognizedText: clean human-readable text.',
+            '- latex: KaTeX-compatible LaTeX without $ signs (use \\frac{a}{b} for stacked fractions, ^{...} for exponents, \\sqrt{...} for roots).',
             '- category: equation, expression, geometry, or text.',
-            '- isSolvable: true if solvable/simplifiable.',
-            '- solution: concise final answer or empty string.',
-            '- steps: 1-3 short high school steps if solvable, else [].',
+            '- isSolvable: true if solvable or simplifiable.',
+            '- solution: concise final answer formatted in clean KaTeX LaTeX WITHOUT $ signs (e.g., "x = \\frac{5}{2}", "x = \\frac{-3 \\pm \\sqrt{5}}{2}"). Use \\text{...} for any short words. Never use *, **, or sqrt(). Empty string if not solvable.',
+            '- steps: if isSolvable, 2-4 clear, student-friendly high school steps in plain English explaining what to do, with every math expression wrapped in $...$ using KaTeX stacked fractions (\\frac{a}{b}), real exponents (x^{2}), and roots (\\sqrt{...}). Example: "Subtract $4$ from both sides: $2x = 5$". Never use code syntax (*, **, sqrt(), Math.pow) or unformatted ASCII fractions. Else [].',
             '- graphExpression: RHS in x if graphable as y=f(x), else "".',
           ].join('\n');
 

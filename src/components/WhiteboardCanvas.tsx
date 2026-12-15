@@ -35,7 +35,7 @@ import {
   recognizeGeometricShape,
   splitStrokeByEraser,
 } from '../lib/mathUtils';
-import { MathRenderer } from './MathRenderer';
+import { MathRenderer, RichMathText } from './MathRenderer';
 import { GraphWidget } from './GraphWidget';
 import { DataTableWidget } from './DataTableWidget';
 import { Model3DViewer } from './Model3DViewer';
@@ -1313,7 +1313,7 @@ export function WhiteboardCanvas({
               )}
 
               {el.kind === 'equation' && (
-                <div className="w-full h-full bg-white/95 border border-slate-300 rounded-xl shadow-sm p-3 flex flex-col justify-between overflow-auto">
+                <div className="w-full h-full bg-white/95 border border-slate-300 rounded-xl shadow-sm p-3.5 flex flex-col justify-between overflow-auto">
                   <div style={{ color: el.color, fontSize: el.fontSize }}>
                     <MathRenderer latex={el.latex || el.plainText} />
                   </div>
@@ -1322,19 +1322,40 @@ export function WhiteboardCanvas({
                       <button
                         type="button"
                         onPointerDown={(e) => e.stopPropagation()}
-                        onClick={() => updateElement(el.id, { showSolution: !el.showSolution })}
-                        className="text-xs font-medium text-blue-700 hover:underline"
+                        onClick={() => {
+                          const nextShow = !el.showSolution;
+                          const stepCount = el.steps?.length ?? 0;
+                          const expandedHeight = Math.max(el.h, 155 + stepCount * 46);
+                          updateElement(el.id, {
+                            showSolution: nextShow,
+                            ...(nextShow
+                              ? { h: expandedHeight, w: Math.max(el.w, 400) }
+                              : {}),
+                          });
+                        }}
+                        className="text-xs font-semibold text-blue-700 hover:underline"
                       >
                         {el.showSolution ? 'Hide Solution Steps' : 'Show Solution Steps'}
                       </button>
                       {el.showSolution && (
-                        <div className="mt-1.5 text-xs text-slate-700 space-y-1">
-                          <div className="font-semibold text-emerald-700">{el.solution}</div>
-                          {el.steps?.map((st, idx) => (
-                            <div key={idx} className="text-slate-600">
-                              {idx + 1}. {st}
-                            </div>
-                          ))}
+                        <div className="mt-2 text-sm text-slate-800 space-y-2">
+                          <div className="font-semibold text-emerald-800 bg-emerald-50/80 border border-emerald-200 rounded-lg px-2.5 py-1.5">
+                            <RichMathText text={el.solution} preferMath />
+                          </div>
+                          {el.steps && el.steps.length > 0 && (
+                            <ol className="space-y-1.5">
+                              {el.steps.map((st, idx) => (
+                                <li key={idx} className="flex items-start gap-2 text-slate-700">
+                                  <span className="mt-1 w-5 h-5 rounded-full bg-slate-200 text-slate-800 text-[11px] font-semibold inline-flex items-center justify-center shrink-0">
+                                    {idx + 1}
+                                  </span>
+                                  <div className="flex-1 min-w-0">
+                                    <RichMathText text={st} />
+                                  </div>
+                                </li>
+                              ))}
+                            </ol>
+                          )}
                         </div>
                       )}
                     </div>

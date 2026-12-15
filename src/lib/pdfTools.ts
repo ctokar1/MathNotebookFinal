@@ -194,13 +194,27 @@ export async function renderSlideToCanvas(slide: Slide, width = 1280, height = 7
       ctx.fillRect(el.x, el.y, el.w, el.h);
       ctx.strokeRect(el.x, el.y, el.w, el.h);
       ctx.fillStyle = el.color;
-      ctx.font = `600 ${Math.min(el.fontSize, 22)}px monospace`;
+      ctx.font = `600 ${Math.min(el.fontSize, 22)}px sans-serif`;
       ctx.textBaseline = 'top';
       ctx.fillText(el.plainText, el.x + 14, el.y + 14, el.w - 28);
       if (el.showSolution && el.solution) {
+        const cleanSolution = el.solution
+          .replace(/\$/g, '')
+          .replace(/\\d?frac\{([^}]*)\}\{([^}]*)\}/g, '($1)/($2)')
+          .replace(/\\sqrt\{([^}]*)\}/g, '√($1)')
+          .replace(/\\pm/g, '±')
+          .replace(/\\cdot/g, '·')
+          .replace(/\\times/g, '×')
+          .replace(/\\le/g, '≤')
+          .replace(/\\ge/g, '≥')
+          .replace(/\\neq/g, '≠')
+          .replace(/\\approx/g, '≈')
+          .replace(/\\text\{([^}]*)\}/g, '$1')
+          .replace(/[{}]/g, '')
+          .trim();
         ctx.fillStyle = '#059669';
         ctx.font = '500 14px sans-serif';
-        ctx.fillText(`Answer: ${el.solution}`, el.x + 14, el.y + 50, el.w - 28);
+        ctx.fillText(`Answer: ${cleanSolution}`, el.x + 14, el.y + 50, el.w - 28);
       }
     } else if (el.kind === 'graph') {
       ctx.fillStyle = '#FFFFFF';
