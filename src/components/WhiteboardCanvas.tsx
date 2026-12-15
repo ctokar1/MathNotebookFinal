@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Check,
   Eraser,
@@ -8,7 +8,6 @@ import {
   Pencil,
   Plus,
   RotateCw,
-  Sparkles,
   Trash2,
   Unlock,
   X,
@@ -68,8 +67,6 @@ interface WhiteboardCanvasProps {
   onStartCanvasInteraction?: () => void;
   selectedStrokeIds?: string[];
   onSelectStrokes?: (ids: string[]) => void;
-  mathSelectMode?: boolean;
-  onRecognizeStrokes?: (ids: string[]) => void;
 }
 
 interface ActiveStroke {
@@ -88,6 +85,181 @@ interface CircleEraseCandidate {
   centroid: { x: number; y: number };
   strokeIds: string[];
   elementIds: string[];
+}
+
+interface VelocitySample {
+  x: number;
+  y: number;
+  t: number;
+}
+
+interface ElementMoveDrag {
+  id: string;
+  mode: 'move';
+  startWorldX: number;
+  startWorldY: number;
+  origX: number;
+  origY: number;
+  origRot: number;
+  minDx: number;
+  maxDx: number;
+  minDy: number;
+  maxDy: number;
+  currentDx: number;
+  currentDy: number;
+  moved: boolean;
+  velSamples: VelocitySample[];
+}
+
+interface ElementHandleDrag {
+  id: string;
+  mode:
+    | 'resize'
+    | 'resize-w'
+    | 'resize-h'
+    | 'text-scale-corner'
+    | 'rotate'
+    | 'line-start'
+    | 'line-end';
+  startWorldX: number;
+  startWorldY: number;
+  origX: number;
+  origY: number;
+  origW: number;
+  origH: number;
+  origRot: number;
+  origFontSize?: number;
+}
+
+interface StrokesDragState {
+  ids: Set<string>;
+  startWorldX: number;
+  startWorldY: number;
+  minDx: number;
+  maxDx: number;
+  minDy: number;
+  maxDy: number;
+  currentDx: number;
+  currentDy: number;
+  moved: boolean;
+  velSamples: VelocitySample[];
+}
+
+type ActiveThrow =
+  | {
+      kind: 'element';
+      slideId: string;
+      id: string;
+      origX: number;
+      origY: number;
+      origRot: number;
+      dx: number;
+      dy: number;
+      minDx: number;
+      maxDx: number;
+      minDy: number;
+      maxDy: number;
+      vx: number;
+      vy: number;
+      lastTime: number;
+    }
+  | {
+      kind: 'strokes';
+      slideId: string;
+      ids: Set<string>;
+      dx: number;
+      dy: number;
+      minDx: number;
+      maxDx: number;
+      minDy: number;
+      maxDy: number;
+      vx: number;
+      vy: number;
+      lastTime: number;
+    };
+
+const THROW_MIN_SPEED = 190;
+const THROW_MAX_SPEED = 2800;
+const THROW_FRICTION = 3.8;
+const THROW_STOP_SPEED = 16;
+const THROW_RESTITUTION = 0.28;
+
+function pushVelocitySample(samples: VelocitySample[], x: number, y: number, t: number) {
+  samples.push({ x, y, t });
+  while (samples.length > 10 || (samples.length > 2 && t - samples[0].t > 140)) {
+    samples.shift();
+  }
+}
+
+function computeThrowVelocity(samples: VelocitySample[], now: number): { vx: number; vy: number } {
+  if (samples.length < 2) return { vx: 0, vy: 0 };
+  const last = samples[samples.length - 1];
+  if (now - last.t > 65) return { vx: 0, vy: 0 };
+
+  let ref = samples[samples.length - 2];
+  for (let i = 0; i < samples.length - 1; i++) {
+    if (now - samples[i].t <= 110) {
+      ref = samples[i];
+      break;
+    }
+  }
+
+  const dt = (last.t - ref.t) / 1000;
+  if (dt < 0.008) return { vx: 0, vy: 0 };
+
+  let vx = (last.x - ref.x) / dt;
+  let vy = (last.y - ref.y) / dt;
+  const speed = Math.hypot(vx, vy);
+  if (speed < THROW_MIN_SPEED) return { vx: 0, vy: 0 };
+  if (speed > THROW_MAX_SPEED) {
+    const scale = THROW_MAX_SPEED / speed;
+    vx *= scale;
+    vy *= scale;
+  }
+  return { vx, vy };
+}
+
+function clampDelta(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+function getElementBoundsDeltaLimits(el: BoardElement, pageHeight: number) {
+  const isLine = el.kind === 'shape' && isLineShapeKind(el.shapeKind);
+  if (isLine) {
+    const boxLeft = Math.min(el.x, el.x + el.w);
+    const boxRight = Math.max(el.x, el.x + el.w);
+    const boxTop = Math.min(el.y, el.y + el.h);
+    const boxBottom = Math.max(el.y, el.y + el.h);
+    const minDx = Math.min(0, -boxLeft);
+    const maxDx = Math.max(minDx, PAGE_WIDTH - boxRight);
+    const minDy = Math.min(0, -boxTop);
+    const maxDy = Math.max(minDy, pageHeight - boxBottom);
+    return { minDx, maxDx, minDy, maxDy };
+  }
+  const w = Math.max(24, Math.abs(el.w));
+  const h = Math.max(24, Math.abs(el.h));
+  const minDx = Math.min(0, -el.x);
+  const maxDx = Math.max(minDx, PAGE_WIDTH - w - el.x);
+  const minDy = Math.min(0, -el.y);
+  const maxDy = Math.max(minDy, pageHeight - h - el.y);
+  return { minDx, maxDx, minDy, maxDy };
+}
+
+function distanceToSegmentSq(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-6) {
+    const ex = px - ax;
+    const ey = py - ay;
+    return ex * ex + ey * ey;
+  }
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+  const cx = ax + t * dx;
+  const cy = ay + t * dy;
+  const ex = px - cx;
+  const ey = py - cy;
+  return ex * ex + ey * ey;
 }
 
 export function WhiteboardCanvas({
@@ -109,8 +281,6 @@ export function WhiteboardCanvas({
   onStartCanvasInteraction,
   selectedStrokeIds = [],
   onSelectStrokes,
-  mathSelectMode = false,
-  onRecognizeStrokes,
 }: WhiteboardCanvasProps) {
   const pageHeight = slide.canvasHeight || DEFAULT_PAGE_HEIGHT;
 
@@ -118,6 +288,13 @@ export function WhiteboardCanvas({
   const bgCanvasRef = useRef<HTMLCanvasElement>(null);
   const inkCanvasRef = useRef<HTMLCanvasElement>(null);
   const editingTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const elementDomRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const strokeToolbarRef = useRef<HTMLDivElement | null>(null);
+  const lastBgKeyRef = useRef<string>('');
+  const latestSlideRef = useRef(slide);
+  latestSlideRef.current = slide;
+  const onChangeSlideRef = useRef(onChangeSlide);
+  onChangeSlideRef.current = onChangeSlide;
 
   const activeStrokesRef = useRef<Map<number, ActiveStroke>>(new Map());
   const eraserPathRef = useRef<Map<number, StrokePoint[]>>(new Map());
@@ -137,25 +314,17 @@ export function WhiteboardCanvas({
   const [spacePressed, setSpacePressed] = useState(false);
   const hasAutoFitRef = useRef(false);
 
-  const dragElRef = useRef<{
-    id: string;
-    mode:
-      | 'move'
-      | 'resize'
-      | 'resize-w'
-      | 'resize-h'
-      | 'text-scale-corner'
-      | 'rotate'
-      | 'line-start'
-      | 'line-end';
-    startWorldX: number;
-    startWorldY: number;
-    origX: number;
-    origY: number;
-    origW: number;
-    origH: number;
-    origRot: number;
-    origFontSize?: number;
+  const dragElRef = useRef<ElementMoveDrag | ElementHandleDrag | null>(null);
+  const dragStrokesRef = useRef<StrokesDragState | null>(null);
+  const committingStrokesOffsetRef = useRef<{ ids: Set<string>; dx: number; dy: number } | null>(null);
+  const throwAnimRef = useRef<ActiveThrow | null>(null);
+  const throwRafRef = useRef<number | null>(null);
+  const dragRafRef = useRef<number | null>(null);
+  const inkRedrawRafRef = useRef<number | null>(null);
+  const handleRafRef = useRef<number | null>(null);
+  const pendingHandleUpdateRef = useRef<{
+    apply: (prev: Slide) => Slide;
+    pushUndo: boolean;
   } | null>(null);
 
   const curtainDragRef = useRef<{
@@ -308,40 +477,47 @@ export function WhiteboardCanvas({
     if (bgCanvas.width !== targetW || bgCanvas.height !== targetH) {
       bgCanvas.width = targetW;
       bgCanvas.height = targetH;
+      lastBgKeyRef.current = '';
     }
     if (inkCanvas.width !== targetW || inkCanvas.height !== targetH) {
       inkCanvas.width = targetW;
       inkCanvas.height = targetH;
     }
 
-    // 1. Background Desk + Sheet + Math Grid
-    const bgCtx = bgCanvas.getContext('2d');
-    if (bgCtx) {
-      bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      bgCtx.clearRect(0, 0, w, h);
-      bgCtx.fillStyle = '#E2E8F0';
-      bgCtx.fillRect(0, 0, w, h);
+    // 1. Background Desk + Sheet + Math Grid (cached when viewport/background hasn't changed)
+    const bgKey = `${targetW}|${targetH}|${viewport.x}|${viewport.y}|${viewport.scale}|${
+      slide.backgroundColor || '#FFFFFF'
+    }|${slide.backgroundType}|${pageHeight}`;
+    if (lastBgKeyRef.current !== bgKey) {
+      lastBgKeyRef.current = bgKey;
+      const bgCtx = bgCanvas.getContext('2d');
+      if (bgCtx) {
+        bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        bgCtx.clearRect(0, 0, w, h);
+        bgCtx.fillStyle = '#E2E8F0';
+        bgCtx.fillRect(0, 0, w, h);
 
-      bgCtx.save();
-      bgCtx.translate(viewport.x, viewport.y);
-      bgCtx.scale(viewport.scale, viewport.scale);
+        bgCtx.save();
+        bgCtx.translate(viewport.x, viewport.y);
+        bgCtx.scale(viewport.scale, viewport.scale);
 
-      bgCtx.save();
-      bgCtx.shadowColor = 'rgba(15, 23, 42, 0.12)';
-      bgCtx.shadowBlur = 18;
-      bgCtx.shadowOffsetY = 4;
-      bgCtx.fillStyle = slide.backgroundColor || '#FFFFFF';
-      bgCtx.fillRect(0, 0, PAGE_WIDTH, pageHeight);
-      bgCtx.restore();
+        bgCtx.save();
+        bgCtx.shadowColor = 'rgba(15, 23, 42, 0.12)';
+        bgCtx.shadowBlur = 18;
+        bgCtx.shadowOffsetY = 4;
+        bgCtx.fillStyle = slide.backgroundColor || '#FFFFFF';
+        bgCtx.fillRect(0, 0, PAGE_WIDTH, pageHeight);
+        bgCtx.restore();
 
-      bgCtx.save();
-      bgCtx.beginPath();
-      bgCtx.rect(0, 0, PAGE_WIDTH, pageHeight);
-      bgCtx.clip();
-      drawPageGrid(bgCtx, slide.backgroundType, PAGE_WIDTH, pageHeight, viewport.scale);
-      bgCtx.restore();
+        bgCtx.save();
+        bgCtx.beginPath();
+        bgCtx.rect(0, 0, PAGE_WIDTH, pageHeight);
+        bgCtx.clip();
+        drawPageGrid(bgCtx, slide.backgroundType, PAGE_WIDTH, pageHeight, viewport.scale);
+        bgCtx.restore();
 
-      bgCtx.restore();
+        bgCtx.restore();
+      }
     }
 
     // 2. Top Ink Layer (always visible over PDFs, images, shapes, graphs, and embedded sites!)
@@ -359,8 +535,33 @@ export function WhiteboardCanvas({
       inkCtx.rect(0, 0, PAGE_WIDTH, pageHeight);
       inkCtx.clip();
 
+      const activeInkOffset = dragStrokesRef.current
+        ? {
+            ids: dragStrokesRef.current.ids,
+            dx: dragStrokesRef.current.currentDx,
+            dy: dragStrokesRef.current.currentDy,
+          }
+        : throwAnimRef.current?.kind === 'strokes'
+          ? {
+              ids: throwAnimRef.current.ids,
+              dx: throwAnimRef.current.dx,
+              dy: throwAnimRef.current.dy,
+            }
+          : committingStrokesOffsetRef.current;
+
       for (const s of slide.strokes) {
-        drawSingleStroke(inkCtx, s);
+        if (
+          activeInkOffset &&
+          activeInkOffset.ids.has(s.id) &&
+          (activeInkOffset.dx !== 0 || activeInkOffset.dy !== 0)
+        ) {
+          inkCtx.save();
+          inkCtx.translate(activeInkOffset.dx, activeInkOffset.dy);
+          drawSingleStroke(inkCtx, s);
+          inkCtx.restore();
+        } else {
+          drawSingleStroke(inkCtx, s);
+        }
       }
 
       activeStrokesRef.current.forEach((active) => {
@@ -456,19 +657,31 @@ export function WhiteboardCanvas({
         if (selPts.length > 0) {
           const b = getStrokeBounds(selPts);
           const pad = 12;
+          const selDx = activeInkOffset ? activeInkOffset.dx : 0;
+          const selDy = activeInkOffset ? activeInkOffset.dy : 0;
           inkCtx.save();
           inkCtx.strokeStyle = '#1D4ED8';
           inkCtx.fillStyle = 'rgba(29, 78, 216, 0.05)';
           inkCtx.lineWidth = 2 / viewport.scale;
           inkCtx.setLineDash([7 / viewport.scale, 4 / viewport.scale]);
-          inkCtx.fillRect(b.minX - pad, b.minY - pad, b.width + pad * 2, b.height + pad * 2);
-          inkCtx.strokeRect(b.minX - pad, b.minY - pad, b.width + pad * 2, b.height + pad * 2);
+          inkCtx.fillRect(
+            b.minX - pad + selDx,
+            b.minY - pad + selDy,
+            b.width + pad * 2,
+            b.height + pad * 2,
+          );
+          inkCtx.strokeRect(
+            b.minX - pad + selDx,
+            b.minY - pad + selDy,
+            b.width + pad * 2,
+            b.height + pad * 2,
+          );
           inkCtx.restore();
         }
       }
 
       // Live Eraser Size Cursor Ring when hovering with Eraser tool
-      if (toolMode === 'eraser' && !mathSelectMode && hoverWorldPtRef.current && !readOnly) {
+      if (toolMode === 'eraser' && hoverWorldPtRef.current && !readOnly) {
         const pt = hoverWorldPtRef.current;
         inkCtx.save();
         inkCtx.strokeStyle = '#475569';
@@ -504,7 +717,6 @@ export function WhiteboardCanvas({
     readOnly,
     circleCandidate,
     selectedStrokeIds,
-    mathSelectMode,
   ]);
 
   useEffect(() => {
@@ -529,6 +741,296 @@ export function WhiteboardCanvas({
     }, 50);
     return () => clearInterval(id);
   }, [redrawCanvas]);
+
+  const applyElementDomTransform = useCallback(
+    (id: string, dx: number, dy: number, rot: number) => {
+      const dom = elementDomRefs.current.get(id);
+      if (!dom) return;
+      dom.style.willChange = 'transform';
+      dom.style.transform = rot
+        ? `translate3d(${dx}px, ${dy}px, 0) rotate(${rot}deg)`
+        : `translate3d(${dx}px, ${dy}px, 0)`;
+    },
+    [],
+  );
+
+  const applyStrokeToolbarTransform = useCallback((dx: number, dy: number) => {
+    const bar = strokeToolbarRef.current;
+    if (!bar) return;
+    bar.style.willChange = 'transform';
+    bar.style.transform = `translate3d(calc(-50% + ${dx}px), ${dy}px, 0)`;
+  }, []);
+
+  const scheduleInkRedraw = useCallback(() => {
+    if (inkRedrawRafRef.current !== null) return;
+    inkRedrawRafRef.current = requestAnimationFrame(() => {
+      inkRedrawRafRef.current = null;
+      redrawCanvas();
+    });
+  }, [redrawCanvas]);
+
+  const commitElementMove = useCallback(
+    (id: string, origX: number, origY: number, dx: number, dy: number) => {
+      if (Math.abs(dx) <= 0.5 && Math.abs(dy) <= 0.5) {
+        const dom = elementDomRefs.current.get(id);
+        const el = latestSlideRef.current.elements.find((item) => item.id === id);
+        if (dom) {
+          const isLine = el?.kind === 'shape' && isLineShapeKind(el.shapeKind);
+          dom.style.transform = !isLine && el?.rotation ? `rotate(${el.rotation}deg)` : '';
+          dom.style.willChange = '';
+        }
+        return;
+      }
+      const nextX = Math.round((origX + dx) * 10) / 10;
+      const nextY = Math.round((origY + dy) * 10) / 10;
+      onChangeSlideRef.current(
+        (prev) => ({
+          ...prev,
+          elements: prev.elements.map((el) =>
+            el.id === id ? { ...el, x: nextX, y: nextY } : el,
+          ),
+        }),
+        true,
+      );
+    },
+    [],
+  );
+
+  const commitStrokesMove = useCallback(
+    (ids: Set<string>, dx: number, dy: number) => {
+      if (Math.abs(dx) <= 0.5 && Math.abs(dy) <= 0.5) {
+        if (strokeToolbarRef.current) {
+          strokeToolbarRef.current.style.transform = 'translateX(-50%)';
+          strokeToolbarRef.current.style.willChange = '';
+        }
+        redrawCanvas();
+        return;
+      }
+      const roundDx = Math.round(dx * 10) / 10;
+      const roundDy = Math.round(dy * 10) / 10;
+      committingStrokesOffsetRef.current = { ids, dx: roundDx, dy: roundDy };
+      onChangeSlideRef.current(
+        (prev) => ({
+          ...prev,
+          strokes: prev.strokes.map((s) =>
+            ids.has(s.id)
+              ? {
+                  ...s,
+                  points: s.points.map((p) => ({
+                    ...p,
+                    x: p.x + roundDx,
+                    y: p.y + roundDy,
+                  })),
+                }
+              : s,
+          ),
+        }),
+        true,
+      );
+    },
+    [redrawCanvas],
+  );
+
+  const commitActiveThrow = useCallback(() => {
+    if (throwRafRef.current !== null) {
+      cancelAnimationFrame(throwRafRef.current);
+      throwRafRef.current = null;
+    }
+    const anim = throwAnimRef.current;
+    if (!anim) return;
+    throwAnimRef.current = null;
+    if (anim.slideId !== latestSlideRef.current.id) return;
+    if (anim.kind === 'element') {
+      commitElementMove(anim.id, anim.origX, anim.origY, anim.dx, anim.dy);
+    } else {
+      commitStrokesMove(anim.ids, anim.dx, anim.dy);
+    }
+  }, [commitElementMove, commitStrokesMove]);
+
+  const startThrowLoop = useCallback(
+    (anim: ActiveThrow) => {
+      if (throwRafRef.current !== null) {
+        cancelAnimationFrame(throwRafRef.current);
+        throwRafRef.current = null;
+      }
+      throwAnimRef.current = anim;
+
+      const step = (now: number) => {
+        const cur = throwAnimRef.current;
+        if (!cur || cur.slideId !== latestSlideRef.current.id) {
+          throwRafRef.current = null;
+          throwAnimRef.current = null;
+          return;
+        }
+        const dt = Math.min(0.032, Math.max(0.001, (now - cur.lastTime) / 1000));
+        cur.lastTime = now;
+
+        const decay = Math.exp(-THROW_FRICTION * dt);
+        const nextVx = cur.vx * decay;
+        const nextVy = cur.vy * decay;
+        cur.dx += ((cur.vx + nextVx) * 0.5) * dt;
+        cur.dy += ((cur.vy + nextVy) * 0.5) * dt;
+        cur.vx = nextVx;
+        cur.vy = nextVy;
+
+        if (cur.dx < cur.minDx) {
+          cur.dx = cur.minDx;
+          if (cur.vx < 0) cur.vx = -cur.vx * THROW_RESTITUTION;
+        } else if (cur.dx > cur.maxDx) {
+          cur.dx = cur.maxDx;
+          if (cur.vx > 0) cur.vx = -cur.vx * THROW_RESTITUTION;
+        }
+
+        if (cur.dy < cur.minDy) {
+          cur.dy = cur.minDy;
+          if (cur.vy < 0) cur.vy = -cur.vy * THROW_RESTITUTION;
+        } else if (cur.dy > cur.maxDy) {
+          cur.dy = cur.maxDy;
+          if (cur.vy > 0) cur.vy = -cur.vy * THROW_RESTITUTION;
+        }
+
+        if (cur.kind === 'element') {
+          applyElementDomTransform(cur.id, cur.dx, cur.dy, cur.origRot);
+        } else {
+          applyStrokeToolbarTransform(cur.dx, cur.dy);
+          redrawCanvas();
+        }
+
+        if (Math.hypot(cur.vx, cur.vy) < THROW_STOP_SPEED) {
+          throwRafRef.current = null;
+          throwAnimRef.current = null;
+          if (cur.kind === 'element') {
+            commitElementMove(cur.id, cur.origX, cur.origY, cur.dx, cur.dy);
+          } else {
+            commitStrokesMove(cur.ids, cur.dx, cur.dy);
+          }
+          return;
+        }
+
+        throwRafRef.current = requestAnimationFrame(step);
+      };
+
+      throwRafRef.current = requestAnimationFrame(step);
+    },
+    [
+      applyElementDomTransform,
+      applyStrokeToolbarTransform,
+      commitElementMove,
+      commitStrokesMove,
+      redrawCanvas,
+    ],
+  );
+
+  // Synchronously clear GPU drag transform after React commits the new element x/y
+  useLayoutEffect(() => {
+    const activeDragId = dragElRef.current?.mode === 'move' ? dragElRef.current.id : null;
+    const activeThrowId = throwAnimRef.current?.kind === 'element' ? throwAnimRef.current.id : null;
+    elementDomRefs.current.forEach((dom, id) => {
+      if (id === activeDragId || id === activeThrowId) return;
+      const el = slide.elements.find((item) => item.id === id);
+      if (!el) return;
+      const isLine = el.kind === 'shape' && isLineShapeKind(el.shapeKind);
+      dom.style.transform = !isLine && el.rotation ? `rotate(${el.rotation}deg)` : '';
+      dom.style.willChange = '';
+    });
+  }, [slide.elements]);
+
+  // Synchronously clear committing ink offset once React commits updated strokes
+  useLayoutEffect(() => {
+    if (committingStrokesOffsetRef.current) {
+      committingStrokesOffsetRef.current = null;
+      if (strokeToolbarRef.current) {
+        strokeToolbarRef.current.style.transform = 'translateX(-50%)';
+        strokeToolbarRef.current.style.willChange = '';
+      }
+      redrawCanvas();
+    }
+  }, [slide.strokes, redrawCanvas]);
+
+  // Cancel transient drags/throws on slide switch or unmount
+  useEffect(() => {
+    if (throwRafRef.current !== null) {
+      cancelAnimationFrame(throwRafRef.current);
+      throwRafRef.current = null;
+    }
+    if (dragRafRef.current !== null) {
+      cancelAnimationFrame(dragRafRef.current);
+      dragRafRef.current = null;
+    }
+    if (inkRedrawRafRef.current !== null) {
+      cancelAnimationFrame(inkRedrawRafRef.current);
+      inkRedrawRafRef.current = null;
+    }
+    if (handleRafRef.current !== null) {
+      cancelAnimationFrame(handleRafRef.current);
+      handleRafRef.current = null;
+    }
+    throwAnimRef.current = null;
+    dragElRef.current = null;
+    dragStrokesRef.current = null;
+    committingStrokesOffsetRef.current = null;
+    pendingHandleUpdateRef.current = null;
+  }, [slide.id]);
+
+  useEffect(() => {
+    if (toolMode !== 'select' || readOnly) {
+      commitActiveThrow();
+    }
+  }, [toolMode, readOnly, commitActiveThrow]);
+
+  useEffect(() => {
+    return () => {
+      if (throwRafRef.current !== null) cancelAnimationFrame(throwRafRef.current);
+      if (dragRafRef.current !== null) cancelAnimationFrame(dragRafRef.current);
+      if (inkRedrawRafRef.current !== null) cancelAnimationFrame(inkRedrawRafRef.current);
+      if (handleRafRef.current !== null) cancelAnimationFrame(handleRafRef.current);
+    };
+  }, []);
+
+  const findHitStrokeId = useCallback(
+    (worldPt: { x: number; y: number }, maxDist: number): string | null => {
+      const threshSq = maxDist * maxDist;
+      for (let idx = slide.strokes.length - 1; idx >= 0; idx--) {
+        const s = slide.strokes[idx];
+        const pts = s.points;
+        if (pts.length === 0) continue;
+        const pad = maxDist + s.width * 0.5;
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        for (const p of pts) {
+          if (p.x < minX) minX = p.x;
+          if (p.y < minY) minY = p.y;
+          if (p.x > maxX) maxX = p.x;
+          if (p.y > maxY) maxY = p.y;
+        }
+        if (
+          worldPt.x < minX - pad ||
+          worldPt.x > maxX + pad ||
+          worldPt.y < minY - pad ||
+          worldPt.y > maxY + pad
+        ) {
+          continue;
+        }
+        const rSq = (maxDist + s.width * 0.5) * (maxDist + s.width * 0.5);
+        for (let i = 0; i < pts.length; i++) {
+          const p = pts[i];
+          const dx = worldPt.x - p.x;
+          const dy = worldPt.y - p.y;
+          if (dx * dx + dy * dy <= Math.max(threshSq, rSq)) return s.id;
+          if (i > 0) {
+            const prev = pts[i - 1];
+            if (distanceToSegmentSq(worldPt.x, worldPt.y, prev.x, prev.y, p.x, p.y) <= rSq) {
+              return s.id;
+            }
+          }
+        }
+      }
+      return null;
+    },
+    [slide.strokes],
+  );
 
   // Partial stroke eraser: removes only segments inside radius, preserving surrounding ink
   const eraseAtWorldPoint = useCallback(
@@ -612,17 +1114,90 @@ export function WhiteboardCanvas({
           ? 'select'
           : toolMode;
 
-    if (spacePressed || (!mathSelectMode && effectiveTool === 'pan') || e.button === 1) {
+    if (spacePressed || effectiveTool === 'pan' || e.button === 1) {
+      commitActiveThrow();
       (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
       panDragRef.current = { startX: e.clientX, startY: e.clientY, origVp: { ...viewport } };
       return;
     }
 
-    if (mathSelectMode || effectiveTool === 'select') {
+    if (effectiveTool !== 'select') {
+      commitActiveThrow();
+    }
+
+    if (effectiveTool === 'select') {
+      setEditingTextId(null);
+
+      // If user clicks inside an active selected-strokes box, drag the ink annotations smoothly!
+      if (selectedStrokeIds.length > 0) {
+        const selSet = new Set(selectedStrokeIds);
+        const selPts = slide.strokes
+          .filter((s) => selSet.has(s.id))
+          .flatMap((s) => s.points);
+        if (selPts.length > 0) {
+          const b = getStrokeBounds(selPts);
+          const throwOffset =
+            throwAnimRef.current?.kind === 'strokes'
+              ? { dx: throwAnimRef.current.dx, dy: throwAnimRef.current.dy }
+              : { dx: 0, dy: 0 };
+          const hitPad = Math.max(16, 16 / viewport.scale);
+          if (
+            worldPt.x >= b.minX - hitPad + throwOffset.dx &&
+            worldPt.x <= b.maxX + hitPad + throwOffset.dx &&
+            worldPt.y >= b.minY - hitPad + throwOffset.dy &&
+            worldPt.y <= b.maxY + hitPad + throwOffset.dy
+          ) {
+            let caughtDx = 0;
+            let caughtDy = 0;
+            if (throwAnimRef.current?.kind === 'strokes') {
+              if (throwRafRef.current !== null) {
+                cancelAnimationFrame(throwRafRef.current);
+                throwRafRef.current = null;
+              }
+              caughtDx = throwAnimRef.current.dx;
+              caughtDy = throwAnimRef.current.dy;
+              throwAnimRef.current = null;
+            } else {
+              commitActiveThrow();
+            }
+
+            onSelectElement(null);
+            try {
+              (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+            } catch {
+              // ignore synthetic pointer capture failure
+            }
+            const rawPt = screenToWorld(e.clientX, e.clientY, false);
+            const minDx = Math.min(0, -b.minX);
+            const maxDx = Math.max(minDx, PAGE_WIDTH - b.maxX);
+            const minDy = Math.min(0, -b.minY);
+            const maxDy = Math.max(minDy, pageHeight - b.maxY);
+            dragStrokesRef.current = {
+              ids: selSet,
+              startWorldX: rawPt.x - caughtDx,
+              startWorldY: rawPt.y - caughtDy,
+              minDx,
+              maxDx,
+              minDy,
+              maxDy,
+              currentDx: caughtDx,
+              currentDy: caughtDy,
+              moved: Math.abs(caughtDx) > 0.5 || Math.abs(caughtDy) > 0.5,
+              velSamples: [{ x: rawPt.x, y: rawPt.y, t: performance.now() }],
+            };
+            return;
+          }
+        }
+      }
+
+      commitActiveThrow();
       onSelectElement(null);
       onSelectStrokes?.([]);
-      setEditingTextId(null);
-      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      try {
+        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      } catch {
+        // ignore synthetic pointer capture failure
+      }
       marqueeDraftRef.current = { x1: worldPt.x, y1: worldPt.y, x2: worldPt.x, y2: worldPt.y };
       redrawCanvas();
       return;
@@ -720,80 +1295,128 @@ export function WhiteboardCanvas({
     const hoverPt = screenToWorld(e.clientX, e.clientY, true);
     hoverWorldPtRef.current = hoverPt;
 
+    if (dragStrokesRef.current) {
+      const ds = dragStrokesRef.current;
+      const wPt = screenToWorld(e.clientX, e.clientY, false);
+      const nextDx = clampDelta(wPt.x - ds.startWorldX, ds.minDx, ds.maxDx);
+      const nextDy = clampDelta(wPt.y - ds.startWorldY, ds.minDy, ds.maxDy);
+      ds.currentDx = nextDx;
+      ds.currentDy = nextDy;
+      if (Math.abs(nextDx) > 1 || Math.abs(nextDy) > 1) ds.moved = true;
+      pushVelocitySample(ds.velSamples, wPt.x, wPt.y, performance.now());
+      applyStrokeToolbarTransform(nextDx, nextDy);
+      scheduleInkRedraw();
+      return;
+    }
+
     if (dragElRef.current) {
       const d = dragElRef.current;
       const wPt = screenToWorld(e.clientX, e.clientY, false);
+
+      if (d.mode === 'move') {
+        const nextDx = clampDelta(wPt.x - d.startWorldX, d.minDx, d.maxDx);
+        const nextDy = clampDelta(wPt.y - d.startWorldY, d.minDy, d.maxDy);
+        d.currentDx = nextDx;
+        d.currentDy = nextDy;
+        if (Math.abs(nextDx) > 1 || Math.abs(nextDy) > 1) d.moved = true;
+        pushVelocitySample(d.velSamples, wPt.x, wPt.y, performance.now());
+
+        if (dragRafRef.current === null) {
+          dragRafRef.current = requestAnimationFrame(() => {
+            dragRafRef.current = null;
+            const cur = dragElRef.current;
+            if (cur && cur.mode === 'move') {
+              applyElementDomTransform(cur.id, cur.currentDx, cur.currentDy, cur.origRot);
+            }
+          });
+        }
+        return;
+      }
+
       const dx = wPt.x - d.startWorldX;
       const dy = wPt.y - d.startWorldY;
+      const shiftHeld = e.shiftKey;
       const shouldPushUndo = !hasPushedDragUndoRef.current && (Math.abs(dx) > 1 || Math.abs(dy) > 1);
       if (shouldPushUndo) hasPushedDragUndoRef.current = true;
-      onChangeSlide(
-        (prev) => ({
-          ...prev,
-          elements: prev.elements.map((el) => {
-            if (el.id !== d.id) return el;
-            if (d.mode === 'move') {
-              return {
-                ...el,
-                x: Math.max(0, Math.min(PAGE_WIDTH - Math.max(24, Math.abs(el.w)), d.origX + dx)),
-                y: Math.max(0, Math.min(pageHeight - Math.max(24, Math.abs(el.h)), d.origY + dy)),
-              };
-            }
-            if (d.mode === 'rotate') {
-              const cx = d.origX + d.origW / 2;
-              const cy = d.origY + d.origH / 2;
-              let angleDeg = (Math.atan2(wPt.y - cy, wPt.x - cx) * 180) / Math.PI + 90;
-              if (e.shiftKey) angleDeg = Math.round(angleDeg / 15) * 15;
-              else angleDeg = Math.round(angleDeg);
-              return { ...el, rotation: ((angleDeg % 360) + 360) % 360 };
-            }
-            if (d.mode === 'line-start') {
-              const endX = d.origX + d.origW;
-              const endY = d.origY + d.origH;
-              const newX = Math.max(0, Math.min(PAGE_WIDTH, d.origX + dx));
-              const newY = Math.max(0, Math.min(pageHeight, d.origY + dy));
-              return { ...el, x: newX, y: newY, w: endX - newX, h: endY - newY };
-            }
-            if (d.mode === 'line-end') {
-              const newEndX = Math.max(0, Math.min(PAGE_WIDTH, d.origX + d.origW + dx));
-              const newEndY = Math.max(0, Math.min(pageHeight, d.origY + d.origH + dy));
-              return { ...el, w: newEndX - d.origX, h: newEndY - d.origY };
-            }
-            if (d.mode === 'resize-w') {
-              return {
-                ...el,
-                w: Math.max(60, Math.min(PAGE_WIDTH - el.x, Math.round(d.origW + dx))),
-              };
-            }
-            if (d.mode === 'resize-h') {
-              return {
-                ...el,
-                h: Math.max(36, Math.min(pageHeight - el.y, Math.round(d.origH + dy))),
-              };
-            }
-            if (d.mode === 'text-scale-corner' && el.kind === 'text') {
-              const nextW = Math.max(60, Math.min(PAGE_WIDTH - el.x, d.origW + dx));
-              const nextH = Math.max(36, Math.min(pageHeight - el.y, d.origH + dy));
-              const origDiag = Math.max(40, Math.hypot(d.origW, d.origH));
-              const nextDiag = Math.hypot(nextW, nextH);
-              const scale = Math.max(0.35, Math.min(4.5, nextDiag / origDiag));
-              const nextFont = Math.max(10, Math.min(144, Math.round((d.origFontSize || 22) * scale)));
-              return {
-                ...el,
-                w: Math.round(nextW),
-                h: Math.round(nextH),
-                fontSize: nextFont,
-              };
-            }
+
+      const applyPatch = (prev: Slide): Slide => ({
+        ...prev,
+        elements: prev.elements.map((el) => {
+          if (el.id !== d.id) return el;
+          if (d.mode === 'rotate') {
+            const cx = d.origX + d.origW / 2;
+            const cy = d.origY + d.origH / 2;
+            let angleDeg = (Math.atan2(wPt.y - cy, wPt.x - cx) * 180) / Math.PI + 90;
+            if (shiftHeld) angleDeg = Math.round(angleDeg / 15) * 15;
+            else angleDeg = Math.round(angleDeg);
+            return { ...el, rotation: ((angleDeg % 360) + 360) % 360 };
+          }
+          if (d.mode === 'line-start') {
+            const endX = d.origX + d.origW;
+            const endY = d.origY + d.origH;
+            const newX = Math.max(0, Math.min(PAGE_WIDTH, d.origX + dx));
+            const newY = Math.max(0, Math.min(pageHeight, d.origY + dy));
+            return { ...el, x: newX, y: newY, w: endX - newX, h: endY - newY };
+          }
+          if (d.mode === 'line-end') {
+            const newEndX = Math.max(0, Math.min(PAGE_WIDTH, d.origX + d.origW + dx));
+            const newEndY = Math.max(0, Math.min(pageHeight, d.origY + d.origH + dy));
+            return { ...el, w: newEndX - d.origX, h: newEndY - d.origY };
+          }
+          if (d.mode === 'resize-w') {
             return {
               ...el,
-              w: Math.max(40, Math.min(PAGE_WIDTH - el.x, d.origW + dx)),
-              h: Math.max(32, Math.min(pageHeight - el.y, d.origH + dy)),
+              w: Math.max(60, Math.min(PAGE_WIDTH - el.x, Math.round(d.origW + dx))),
             };
-          }),
+          }
+          if (d.mode === 'resize-h') {
+            return {
+              ...el,
+              h: Math.max(36, Math.min(pageHeight - el.y, Math.round(d.origH + dy))),
+            };
+          }
+          if (d.mode === 'text-scale-corner' && el.kind === 'text') {
+            const nextW = Math.max(60, Math.min(PAGE_WIDTH - el.x, d.origW + dx));
+            const nextH = Math.max(36, Math.min(pageHeight - el.y, d.origH + dy));
+            const origDiag = Math.max(40, Math.hypot(d.origW, d.origH));
+            const nextDiag = Math.hypot(nextW, nextH);
+            const scale = Math.max(0.35, Math.min(4.5, nextDiag / origDiag));
+            const nextFont = Math.max(10, Math.min(144, Math.round((d.origFontSize || 22) * scale)));
+            return {
+              ...el,
+              w: Math.round(nextW),
+              h: Math.round(nextH),
+              fontSize: nextFont,
+            };
+          }
+          return {
+            ...el,
+            w: Math.max(40, Math.min(PAGE_WIDTH - el.x, d.origW + dx)),
+            h: Math.max(32, Math.min(pageHeight - el.y, d.origH + dy)),
+          };
         }),
-        shouldPushUndo,
-      );
+      });
+
+      if (shouldPushUndo) {
+        if (handleRafRef.current !== null) {
+          cancelAnimationFrame(handleRafRef.current);
+          handleRafRef.current = null;
+        }
+        pendingHandleUpdateRef.current = null;
+        onChangeSlide(applyPatch, true);
+      } else {
+        pendingHandleUpdateRef.current = { apply: applyPatch, pushUndo: false };
+        if (handleRafRef.current === null) {
+          handleRafRef.current = requestAnimationFrame(() => {
+            handleRafRef.current = null;
+            const pending = pendingHandleUpdateRef.current;
+            pendingHandleUpdateRef.current = null;
+            if (pending) {
+              onChangeSlideRef.current(pending.apply, pending.pushUndo);
+            }
+          });
+        }
+      }
       return;
     }
 
@@ -891,7 +1514,78 @@ export function WhiteboardCanvas({
   };
 
   const handlePointerUp = (e: React.PointerEvent) => {
-    dragElRef.current = null;
+    if (dragRafRef.current !== null) {
+      cancelAnimationFrame(dragRafRef.current);
+      dragRafRef.current = null;
+    }
+    if (handleRafRef.current !== null) {
+      cancelAnimationFrame(handleRafRef.current);
+      handleRafRef.current = null;
+    }
+    if (pendingHandleUpdateRef.current) {
+      const pending = pendingHandleUpdateRef.current;
+      pendingHandleUpdateRef.current = null;
+      onChangeSlide(pending.apply, pending.pushUndo);
+    }
+
+    if (dragStrokesRef.current) {
+      const ds = dragStrokesRef.current;
+      dragStrokesRef.current = null;
+      const now = performance.now();
+      const { vx, vy } = e.type === 'pointercancel' ? { vx: 0, vy: 0 } : computeThrowVelocity(ds.velSamples, now);
+      if (Math.hypot(vx, vy) >= THROW_MIN_SPEED) {
+        startThrowLoop({
+          kind: 'strokes',
+          slideId: slide.id,
+          ids: ds.ids,
+          dx: ds.currentDx,
+          dy: ds.currentDy,
+          minDx: ds.minDx,
+          maxDx: ds.maxDx,
+          minDy: ds.minDy,
+          maxDy: ds.maxDy,
+          vx,
+          vy,
+          lastTime: now,
+        });
+      } else if (ds.moved || Math.abs(ds.currentDx) > 0.5 || Math.abs(ds.currentDy) > 0.5) {
+        commitStrokesMove(ds.ids, ds.currentDx, ds.currentDy);
+      }
+    }
+
+    if (dragElRef.current) {
+      const d = dragElRef.current;
+      dragElRef.current = null;
+      hasPushedDragUndoRef.current = false;
+      if (d.mode === 'move') {
+        const now = performance.now();
+        const { vx, vy } = e.type === 'pointercancel' ? { vx: 0, vy: 0 } : computeThrowVelocity(d.velSamples, now);
+        if (Math.hypot(vx, vy) >= THROW_MIN_SPEED) {
+          applyElementDomTransform(d.id, d.currentDx, d.currentDy, d.origRot);
+          startThrowLoop({
+            kind: 'element',
+            slideId: slide.id,
+            id: d.id,
+            origX: d.origX,
+            origY: d.origY,
+            origRot: d.origRot,
+            dx: d.currentDx,
+            dy: d.currentDy,
+            minDx: d.minDx,
+            maxDx: d.maxDx,
+            minDy: d.minDy,
+            maxDy: d.maxDy,
+            vx,
+            vy,
+            lastTime: now,
+          });
+        } else if (d.moved || Math.abs(d.currentDx) > 0.5 || Math.abs(d.currentDy) > 0.5) {
+          applyElementDomTransform(d.id, d.currentDx, d.currentDy, d.origRot);
+          commitElementMove(d.id, d.origX, d.origY, d.currentDx, d.currentDy);
+        }
+      }
+    }
+
     hasPushedDragUndoRef.current = false;
     curtainDragRef.current = null;
     touchPointsRef.current.delete(e.pointerId);
@@ -909,13 +1603,56 @@ export function WhiteboardCanvas({
       const minY = Math.min(m.y1, m.y2);
       const maxY = Math.max(m.y1, m.y2);
       if (maxX - minX > 10 || maxY - minY > 10) {
+        const segIntersectsBox = (ax: number, ay: number, bx: number, by: number) => {
+          if (Math.max(ax, bx) < minX || Math.min(ax, bx) > maxX) return false;
+          if (Math.max(ay, by) < minY || Math.min(ay, by) > maxY) return false;
+          let t0 = 0;
+          let t1 = 1;
+          const dx = bx - ax;
+          const dy = by - ay;
+          const checks: [number, number][] = [
+            [-dx, ax - minX],
+            [dx, maxX - ax],
+            [-dy, ay - minY],
+            [dy, maxY - ay],
+          ];
+          for (const [p, q] of checks) {
+            if (Math.abs(p) < 1e-9) {
+              if (q < 0) return false;
+            } else {
+              const r = q / p;
+              if (p < 0) {
+                if (r > t1) return false;
+                if (r > t0) t0 = r;
+              } else {
+                if (r < t0) return false;
+                if (r < t1) t1 = r;
+              }
+            }
+          }
+          return t0 <= t1;
+        };
         const matchedIds = slide.strokes
-          .filter((s) => s.points.some((p) => p.x >= minX && p.x <= maxX && p.y >= minY && p.y <= maxY))
+          .filter((s) => {
+            for (let i = 0; i < s.points.length; i++) {
+              const p = s.points[i];
+              if (p.x >= minX && p.x <= maxX && p.y >= minY && p.y <= maxY) return true;
+              if (i > 0) {
+                const prev = s.points[i - 1];
+                if (segIntersectsBox(prev.x, prev.y, p.x, p.y)) return true;
+              }
+            }
+            return false;
+          })
           .map((s) => s.id);
         onSelectStrokes?.(matchedIds);
-        if (mathSelectMode && matchedIds.length > 0) {
-          onRecognizeStrokes?.(matchedIds);
-        }
+      } else {
+        // Quick tap in Select mode: select the nearest ink stroke for immediate dragging/throwing
+        const hitId = findHitStrokeId(
+          { x: (m.x1 + m.x2) / 2, y: (m.y1 + m.y2) / 2 },
+          Math.max(14, 18 / viewport.scale),
+        );
+        onSelectStrokes?.(hitId ? [hitId] : []);
       }
       redrawCanvas();
       return;
@@ -1134,10 +1871,10 @@ export function WhiteboardCanvas({
         if (toolMode === 'eraser') redrawCanvas();
       }}
       onWheel={handleWheel}
-      className={`board-surface relative w-full h-full overflow-hidden ${
-        spacePressed || (!mathSelectMode && toolMode === 'pan')
+      className={`board-surface relative w-full h-full overflow-hidden touch-none select-none ${
+        spacePressed || toolMode === 'pan'
           ? 'cursor-grab active:cursor-grabbing'
-          : mathSelectMode || toolMode === 'pen' || toolMode === 'shape'
+          : toolMode === 'pen' || toolMode === 'shape'
             ? 'cursor-crosshair'
             : toolMode === 'text'
               ? 'cursor-text'
@@ -1194,11 +1931,10 @@ export function WhiteboardCanvas({
           const endRelX = isLine ? el.x + el.w - boxLeft : 0;
           const endRelY = isLine ? el.y + el.h - boxTop : 0;
 
-          const canInteractFrame = !readOnly && !mathSelectMode && toolMode === 'select';
+          const canInteractFrame = !readOnly && toolMode === 'select';
           const allowPointerEvents =
-            !mathSelectMode &&
-            (toolMode === 'select' ||
-              (toolMode === 'text' && el.kind === 'text') ||
+            toolMode === 'select' ||
+            (toolMode === 'text' && el.kind === 'text') ||
               (readOnly &&
                 (el.kind === 'equation' ||
                   el.kind === 'sorting' ||
@@ -1208,11 +1944,15 @@ export function WhiteboardCanvas({
                   el.kind === 'table' ||
                   el.kind === 'video' ||
                   el.kind === 'audio' ||
-                  el.kind === 'webframe')));
+                  el.kind === 'webframe'));
 
           return (
             <div
               key={el.id}
+              ref={(node) => {
+                if (node) elementDomRefs.current.set(el.id, node);
+                else elementDomRefs.current.delete(el.id);
+              }}
               style={{
                 left: boxLeft,
                 top: boxTop,
@@ -1238,29 +1978,69 @@ export function WhiteboardCanvas({
                     e.stopPropagation();
                     return;
                   }
+                  const targetEl = e.target as HTMLElement | null;
+                  if (
+                    targetEl?.closest(
+                      'button, input, select, textarea, a, audio, video, [data-no-drag]',
+                    )
+                  ) {
+                    e.stopPropagation();
+                    onSelectElement(el.id);
+                    return;
+                  }
                   setEditingTextId(null);
                   e.stopPropagation();
                   onSelectStrokes?.([]);
                   onSelectElement(el.id);
+
                   if (!el.locked) {
+                    let caughtDx = 0;
+                    let caughtDy = 0;
+                    if (throwAnimRef.current?.kind === 'element' && throwAnimRef.current.id === el.id) {
+                      if (throwRafRef.current !== null) {
+                        cancelAnimationFrame(throwRafRef.current);
+                        throwRafRef.current = null;
+                      }
+                      caughtDx = throwAnimRef.current.dx;
+                      caughtDy = throwAnimRef.current.dy;
+                      throwAnimRef.current = null;
+                    } else {
+                      commitActiveThrow();
+                    }
+
                     hasPushedDragUndoRef.current = false;
+                    try {
+                      containerRef.current?.setPointerCapture(e.pointerId);
+                    } catch {
+                      // ignore synthetic pointer capture failure
+                    }
                     const wPt = screenToWorld(e.clientX, e.clientY, false);
+                    const bounds = getElementBoundsDeltaLimits(el, pageHeight);
                     dragElRef.current = {
                       id: el.id,
                       mode: 'move',
-                      startWorldX: wPt.x,
-                      startWorldY: wPt.y,
+                      startWorldX: wPt.x - caughtDx,
+                      startWorldY: wPt.y - caughtDy,
                       origX: el.x,
                       origY: el.y,
-                      origW: el.w,
-                      origH: el.h,
-                      origRot: el.rotation || 0,
-                      origFontSize: el.kind === 'text' ? el.fontSize : undefined,
+                      origRot: !isLine ? el.rotation || 0 : 0,
+                      minDx: bounds.minDx,
+                      maxDx: bounds.maxDx,
+                      minDy: bounds.minDy,
+                      maxDy: bounds.maxDy,
+                      currentDx: caughtDx,
+                      currentDy: caughtDy,
+                      moved: Math.abs(caughtDx) > 0.5 || Math.abs(caughtDy) > 0.5,
+                      velSamples: [{ x: wPt.x, y: wPt.y, t: performance.now() }],
                     };
                   }
                 }
               }}
               className={`absolute group ${
+                canInteractFrame && !el.locked && editingTextId !== el.id
+                  ? 'cursor-move touch-none select-none'
+                  : ''
+              } ${
                 isSelected && !isLine ? 'ring-2 ring-blue-600 ring-offset-2 rounded-lg' : ''
               } ${isSelected && isLine ? 'ring-1 ring-blue-400/60 rounded' : ''}`}
             >
@@ -1427,8 +2207,9 @@ export function WhiteboardCanvas({
                   <img
                     src={el.src}
                     alt={el.caption || 'Slide figure'}
+                    draggable={false}
                     referrerPolicy="no-referrer"
-                    className="w-full h-full object-contain"
+                    className="w-full h-full object-contain pointer-events-none select-none"
                   />
                 </div>
               )}
@@ -1726,6 +2507,7 @@ export function WhiteboardCanvas({
           const b = getStrokeBounds(pts);
           return (
             <div
+              ref={strokeToolbarRef}
               style={{
                 left: b.cx,
                 top: Math.max(12, b.minY - 58),
@@ -1734,14 +2516,9 @@ export function WhiteboardCanvas({
               onPointerDown={(e) => e.stopPropagation()}
               className="pointer-events-auto absolute z-30 flex items-center gap-2 bg-slate-900 text-white rounded-xl shadow-xl px-2.5 py-1.5 border border-slate-700 whitespace-nowrap"
             >
-              <button
-                type="button"
-                onClick={() => onRecognizeStrokes?.(selectedStrokeIds)}
-                className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg inline-flex items-center gap-1.5"
-              >
-                <Sparkles className="w-4 h-4 text-sky-300" />
-                Turn into Math Type ({selectedStrokeIds.length})
-              </button>
+              <span className="text-xs font-medium text-slate-300 px-1">
+                {selectedStrokeIds.length} stroke{selectedStrokeIds.length === 1 ? '' : 's'} · Drag box to move
+              </span>
               <button
                 type="button"
                 onClick={() => {

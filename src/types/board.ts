@@ -281,16 +281,6 @@ export interface LibraryDeckMeta {
   updatedAtMs: number;
 }
 
-export interface MathRecognitionResult {
-  recognizedText: string;
-  latex: string;
-  category: 'equation' | 'expression' | 'geometry' | 'text';
-  isSolvable: boolean;
-  solution: string;
-  steps: string[];
-  graphExpression: string;
-}
-
 export interface InputGestureSettings {
   stylusOnlyInk: boolean; // when true, stylus writes & finger selects/drags; when false, finger also writes (multi-touch!)
   palmEraseEnabled: boolean; // broad contact automatically erases

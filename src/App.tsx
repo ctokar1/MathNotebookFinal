@@ -11,10 +11,12 @@ import {
   CircleDot,
   Compass,
   CopyPlus,
-  Crop,
   Eraser,
   EyeOff,
+  FileDown,
   FileUp,
+  FolderOpen,
+  Globe,
   GripVertical,
   Hand,
   Highlighter,
@@ -34,7 +36,6 @@ import {
   Shapes,
   Sigma,
   SlidersHorizontal,
-  Sparkles,
   SquareX,
   Trash2,
   Type,
@@ -70,7 +71,6 @@ import {
 import { createEmptyBlankDeck, createStarterBlankDeck } from './lib/seedDecks';
 import {
   createId,
-  getStrokeBounds,
   MATH_SYMBOL_GROUPS,
   TEXT_FONT_OPTIONS,
 } from './lib/mathUtils';
@@ -81,7 +81,6 @@ import type {
   FontFamilyOption,
   InputGestureSettings,
   LibraryDeckMeta,
-  MathRecognitionResult,
   PenType,
   PlottedPoint,
   ShapeElement,
@@ -99,7 +98,6 @@ import {
 import { VirtualMathTools, type ActiveMathToolState } from './components/VirtualMathTools';
 import { WebAnnotatorOverlay } from './components/WebAnnotatorOverlay';
 import { LibraryModal } from './components/LibraryModal';
-import { MathRecognitionModal } from './components/MathRecognitionModal';
 import { InsertMediaModal, type InsertTab } from './components/InsertMediaModal';
 
 const LOCAL_STORAGE_KEY = 'axiomboard_local_deck_v1';
@@ -186,7 +184,6 @@ export default function App() {
   const [shapeKind, setShapeKind] = useState<ShapeKind>('right-triangle');
   const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
   const [selectedStrokeIds, setSelectedStrokeIds] = useState<string[]>([]);
-  const [mathSelectMode, setMathSelectMode] = useState(false);
   const [viewport, setViewport] = useState({ x: 0, y: 0, scale: 1 });
 
   // Gesture & Input Recognition settings
@@ -227,25 +224,6 @@ export default function App() {
   const [showLibraryModal, setShowLibraryModal] = useState(false);
   const [insertModalTab, setInsertModalTab] = useState<InsertTab | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
-
-  // Math Handwriting Recognition state
-  const [recognitionState, setRecognitionState] = useState<{
-    open: boolean;
-    loading: boolean;
-    error: string | null;
-    result: MathRecognitionResult | null;
-    previewDataUrl: string | null;
-    targetStrokeIds: string[];
-    targetBounds: { x: number; y: number; w: number; h: number } | null;
-  }>({
-    open: false,
-    loading: false,
-    error: null,
-    result: null,
-    previewDataUrl: null,
-    targetStrokeIds: [],
-    targetBounds: null,
-  });
 
   // Firebase Auth & Libraries
   const [user, setUser] = useState<User | null>(null);
@@ -335,20 +313,40 @@ export default function App() {
     return unsub;
   }, [refreshLibraries]);
 
-  // Persist local backup & debounced auto-save to Personal Library when signed in
+  const latestDeckRef = useRef(deck);
+  latestDeckRef.current = deck;
+
+  // Flush localStorage backup when leaving/reloading the page
   useEffect(() => {
-    try {
-      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(deck));
-    } catch {
-      // ignore storage quota errors on large PDFs
-    }
+    const flushLocalBackup = () => {
+      try {
+        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(latestDeckRef.current));
+      } catch {
+        // ignore storage quota errors on large PDFs
+      }
+    };
+    window.addEventListener('pagehide', flushLocalBackup);
+    return () => window.removeEventListener('pagehide', flushLocalBackup);
+  }, []);
+
+  // Debounced local backup & auto-save to Personal Library when signed in
+  useEffect(() => {
+    const localSaveTimer = window.setTimeout(() => {
+      try {
+        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(deck));
+      } catch {
+        // ignore storage quota errors on large PDFs
+      }
+    }, 450);
 
     if (autoSaveTimerRef.current) {
       window.clearTimeout(autoSaveTimerRef.current);
       autoSaveTimerRef.current = null;
     }
 
-    if (!authReady || !user || !isDirtyRef.current || deck.origin === 'cloud-link') return;
+    if (!authReady || !user || !isDirtyRef.current || deck.origin === 'cloud-link') {
+      return () => window.clearTimeout(localSaveTimer);
+    }
     // Automatically save edits (including forked Shared Library decks!) to Personal Library
     if (deck.origin === 'shared' || deck.origin === 'personal') {
       const targetDeckSnapshot = deck;
@@ -389,7 +387,6 @@ export default function App() {
 
   useEffect(() => {
     setSelectedStrokeIds([]);
-    setMathSelectMode(false);
   }, [currentSlideIdx]);
 
   const selectedElement = useMemo(
@@ -598,163 +595,6 @@ export default function App() {
     setShowSymbolPopover(false);
   };
 
-  // Handwriting & Math Recognition via /api/recognize-math (supports selected strokes or whole slide)
-  const runHandwritingRecognition = async (explicitStrokeIds?: string[]) => {
-    const requestedIds =
-      explicitStrokeIds && explicitStrokeIds.length > 0
-        ? explicitStrokeIds
-        : selectedStrokeIds.length > 0
-          ? selectedStrokeIds
-          : currentSlide.strokes.map((s) => s.id);
-
-    const idSet = new Set(requestedIds);
-    const targetStrokes = currentSlide.strokes.filter((s) => idSet.has(s.id));
-
-    if (targetStrokes.length === 0) {
-      showToast('Write an equation or select handwritten strokes first.');
-      return;
-    }
-
-    const allPts = targetStrokes.flatMap((s) => s.points);
-    if (allPts.length === 0) {
-      showToast('Write an equation or select handwritten strokes first.');
-      return;
-    }
-
-    setMathSelectMode(false);
-
-    const bounds = getStrokeBounds(allPts);
-    const pad = 32;
-    const cropX = Math.max(0, bounds.minX - pad);
-    const cropY = Math.max(0, bounds.minY - pad);
-    const cropW = Math.max(120, Math.min(PAGE_WIDTH - cropX, bounds.width + pad * 2));
-    const cropH = Math.max(
-      90,
-      Math.min((currentSlide.canvasHeight || DEFAULT_PAGE_HEIGHT) - cropY, bounds.height + pad * 2),
-    );
-
-    const maxDim = 480;
-    const scale = Math.min(1, maxDim / Math.max(cropW, cropH));
-    const out = document.createElement('canvas');
-    out.width = Math.max(1, Math.round(cropW * scale));
-    out.height = Math.max(1, Math.round(cropH * scale));
-    const ctx = out.getContext('2d')!;
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(0, 0, out.width, out.height);
-    ctx.scale(scale, scale);
-    ctx.translate(-cropX, -cropY);
-
-    for (const s of targetStrokes) {
-      if (s.points.length === 0) continue;
-      ctx.save();
-      ctx.globalAlpha = Math.max(0.75, s.opacity);
-      const lowerColor = s.color.trim().toLowerCase();
-      const renderColor =
-        lowerColor === '#ffffff' || lowerColor === '#fff' || lowerColor === 'white'
-          ? '#0F172A'
-          : s.color;
-      ctx.strokeStyle = renderColor;
-      ctx.fillStyle = renderColor;
-      ctx.lineWidth = Math.max(2, s.width);
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      if (s.points.length === 1) {
-        ctx.beginPath();
-        ctx.arc(s.points[0].x, s.points[0].y, Math.max(2, s.width / 2), 0, Math.PI * 2);
-        ctx.fill();
-      } else {
-        ctx.beginPath();
-        ctx.moveTo(s.points[0].x, s.points[0].y);
-        for (let i = 1; i < s.points.length; i++) {
-          ctx.lineTo(s.points[i].x, s.points[i].y);
-        }
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-
-    const previewDataUrl = out.toDataURL('image/jpeg', 0.8);
-    const targetStrokeIds = targetStrokes.map((s) => s.id);
-    const targetBounds = {
-      x: Math.max(24, bounds.minX),
-      y: Math.max(24, bounds.minY),
-      w: Math.max(260, Math.min(680, bounds.width + 64)),
-      h: Math.max(96, Math.min(280, bounds.height + 48)),
-    };
-
-    setRecognitionState({
-      open: true,
-      loading: true,
-      error: null,
-      result: null,
-      previewDataUrl,
-      targetStrokeIds,
-      targetBounds,
-    });
-
-    const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 30000);
-
-    try {
-      const resp = await fetch('/api/recognize-math', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          imageBase64: previewDataUrl,
-          mode: explicitStrokeIds && explicitStrokeIds.length > 0 ? 'fast' : 'auto',
-        }),
-        signal: controller.signal,
-      });
-      const rawText = await resp.text();
-      let data: Partial<MathRecognitionResult> & { error?: string } = {};
-      if (rawText) {
-        try {
-          data = JSON.parse(rawText);
-        } catch {
-          if (!resp.ok) {
-            throw new Error(`Recognition service returned HTTP ${resp.status}. Please try again.`);
-          }
-          throw new Error('Unexpected response format from recognition service.');
-        }
-      }
-      if (!resp.ok) {
-        throw new Error(data.error || `Recognition failed (HTTP ${resp.status}).`);
-      }
-      setRecognitionState((prev) => ({
-        ...prev,
-        loading: false,
-        result: {
-          recognizedText: String(data.recognizedText || ''),
-          latex: String(data.latex || data.recognizedText || ''),
-          category:
-            data.category === 'text' ||
-            data.category === 'expression' ||
-            data.category === 'geometry'
-              ? data.category
-              : 'equation',
-          isSolvable: Boolean(data.isSolvable),
-          solution: String(data.solution || ''),
-          steps: Array.isArray(data.steps) ? data.steps.map(String) : [],
-          graphExpression: String(data.graphExpression || ''),
-        },
-      }));
-    } catch (err) {
-      const msg =
-        err instanceof DOMException && err.name === 'AbortError'
-          ? 'Recognition timed out. Try boxing just one equation and retrying.'
-          : err instanceof Error
-            ? err.message
-            : 'Unable to recognize handwriting.';
-      setRecognitionState((prev) => ({
-        ...prev,
-        loading: false,
-        error: msg,
-      }));
-    } finally {
-      window.clearTimeout(timeoutId);
-    }
-  };
-
   // Teacher Google Sign-In
   const handleSignIn = async () => {
     try {
@@ -939,69 +779,17 @@ export default function App() {
 
   return (
     <div className="h-screen w-screen flex flex-col bg-slate-50 text-slate-900 overflow-hidden">
-      {/* Top Bar Contract (3 zones, single row, clean typography) */}
+      {/* Unified Single-Row Top Bar (48px, overflow-visible so dropdowns never clip) */}
       {!presentMode && (
-        <header className="h-16 px-6 bg-white border-b border-slate-200 flex items-center justify-between gap-8 shrink-0 z-30">
-          {/* Zone 1: Single-line Brand Wordmark */}
-          <span className="font-serif-math text-xl font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
-            AxiomBoard
-          </span>
+        <header className="h-12 px-3 bg-white border-b border-slate-200 flex items-center justify-between gap-2 shrink-0 z-30 overflow-visible">
+          {/* Left: Brand, Title, Origin Dot & Core Workspace Actions */}
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="font-serif-math text-base font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
+              AxiomBoard
+            </span>
 
-          {/* Zone 2: Clean single-line text nav links */}
-          <nav className="hidden md:flex items-center gap-7 text-base font-medium text-slate-600">
-            <button
-              type="button"
-              onClick={() => setShowLibraryModal(true)}
-              className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
-            >
-              Library
-            </button>
-            <button
-              type="button"
-              onClick={() => setInsertModalTab('graph')}
-              className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
-            >
-              Math Tools
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowWebOverlay(true)}
-              className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
-            >
-              Ink Over App
-            </button>
-            <button
-              type="button"
-              onClick={() => exportDeckToPdf(deck)}
-              className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
-            >
-              Export PDF
-            </button>
-          </nav>
+            <div className="h-5 w-[1px] bg-slate-200 mx-0.5 shrink-0" />
 
-          {/* Zone 3: 1 Primary Action CTA */}
-          <div className="flex items-center gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                closeAllToolMenus();
-                setPresentMode(true);
-                setSelectedElementId(null);
-              }}
-              className="px-5 py-2.5 bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold rounded-xl inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
-            >
-              <Presentation className="w-4.5 h-4.5" />
-              Present
-            </button>
-          </div>
-        </header>
-      )}
-
-      {/* Workspace Utility Strip (below header, hidden in Present mode — overflow-visible so popovers never clip) */}
-      {!presentMode && (
-        <div className="min-h-14 px-5 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0 z-30 overflow-visible">
-          {/* Left: Deck Title & Origin Metadata */}
-          <div className="flex items-center gap-2.5 min-w-0">
             <input
               value={deck.title}
               disabled={isReadOnlyLink}
@@ -1009,45 +797,87 @@ export default function App() {
                 isDirtyRef.current = true;
                 setDeck((prev) => ({ ...prev, title: e.target.value, updatedAtMs: Date.now() }));
               }}
-              className="text-base font-semibold text-slate-900 bg-transparent border border-transparent hover:border-slate-300 focus:border-blue-600 focus:bg-white rounded-lg px-2.5 py-1.5 focus:outline-none w-52 sm:w-64 truncate"
+              className="text-xs font-semibold text-slate-900 bg-slate-50/70 border border-transparent hover:border-slate-300 focus:border-blue-600 focus:bg-white rounded-lg px-2 py-1 focus:outline-none w-28 sm:w-36 xl:w-40 truncate"
               title="Edit lesson title"
             />
-            <span className="hidden xl:inline text-xs text-slate-500 whitespace-nowrap">
-              {deck.origin === 'shared'
-                ? 'Shared Master · edits save to Personal'
-                : deck.origin === 'personal'
-                  ? 'Personal Library'
-                  : deck.origin === 'cloud-link'
-                    ? 'Read-Only Cloud Link'
-                    : 'Local Draft'}
-            </span>
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                deck.origin === 'shared'
+                  ? 'bg-amber-500'
+                  : deck.origin === 'personal'
+                    ? 'bg-emerald-500'
+                    : deck.origin === 'cloud-link'
+                      ? 'bg-sky-500'
+                      : 'bg-slate-400'
+              }`}
+              title={
+                deck.origin === 'shared'
+                  ? 'Shared Master · edits save to Personal'
+                  : deck.origin === 'personal'
+                    ? 'Personal Library'
+                    : deck.origin === 'cloud-link'
+                      ? 'Read-Only Cloud Link'
+                      : 'Local Draft'
+              }
+            />
+
+            <div className="hidden md:block h-5 w-[1px] bg-slate-200 mx-0.5 shrink-0" />
+
+            <nav className="hidden md:flex items-center gap-0.5 text-xs font-medium text-slate-700 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowLibraryModal(true)}
+                className="h-8 px-2 rounded-lg hover:bg-slate-100 hover:text-slate-900 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                title="Presentation Library & Files"
+              >
+                <FolderOpen className="w-4 h-4 text-blue-700" />
+                <span className="hidden lg:inline">Library</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setInsertModalTab('graph')}
+                className="h-8 px-2 rounded-lg hover:bg-slate-100 hover:text-slate-900 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                title="Insert Graph, 3D Model, Table or Activity"
+              >
+                <Box className="w-4 h-4 text-sky-700" />
+                <span className="hidden xl:inline">Math Tools</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowWebOverlay(true)}
+                className="h-8 px-2 rounded-lg hover:bg-slate-100 hover:text-slate-900 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                title="Ink Over External App or Webpage"
+              >
+                <Globe className="w-4 h-4 text-emerald-700" />
+                <span className="hidden xl:inline">Ink App</span>
+              </button>
+            </nav>
           </div>
 
-          {/* Center: Undo/Redo, Background, Import PDF, Symbols, Instruments, Gestures, Recognition */}
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {/* Prominent Smart-Board Undo / Redo */}
+          {/* Right: Compact Board Tools, AI Math, Export, Account & Present */}
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={handleUndo}
               disabled={undoStack.length === 0 || isReadOnlyLink}
-              className="px-3 py-2 bg-white border border-slate-300 hover:bg-slate-100 rounded-xl text-sm font-medium text-slate-800 disabled:opacity-35 inline-flex items-center gap-1.5 whitespace-nowrap"
+              className="w-8 h-8 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg text-slate-800 disabled:opacity-35 inline-flex items-center justify-center"
               title="Undo"
+              aria-label="Undo"
             >
-              <Undo2 className="w-5 h-5" />
-              <span>Undo</span>
+              <Undo2 className="w-4 h-4" />
             </button>
             <button
               type="button"
               onClick={handleRedo}
               disabled={redoStack.length === 0 || isReadOnlyLink}
-              className="px-3 py-2 bg-white border border-slate-300 hover:bg-slate-100 rounded-xl text-sm font-medium text-slate-800 disabled:opacity-35 inline-flex items-center gap-1.5 whitespace-nowrap"
+              className="w-8 h-8 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg text-slate-800 disabled:opacity-35 inline-flex items-center justify-center"
               title="Redo"
+              aria-label="Redo"
             >
-              <Redo2 className="w-5 h-5" />
-              <span>Redo</span>
+              <Redo2 className="w-4 h-4" />
             </button>
 
-            <div className="h-6 w-[1px] bg-slate-300 mx-0.5" />
+            <div className="h-5 w-[1px] bg-slate-200 mx-0.5" />
 
             {/* Background Grid Selector */}
             <select
@@ -1060,19 +890,20 @@ export default function App() {
                   backgroundType: e.target.value as BackgroundType,
                 }))
               }
-              className="text-sm font-medium bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-700 focus:outline-none focus:border-blue-600"
+              className="h-8 text-xs font-medium bg-white border border-slate-200 rounded-lg px-2 text-slate-700 focus:outline-none focus:border-blue-600 max-w-[116px]"
+              title="Canvas Background Grid"
             >
               <option value="blank">Blank Canvas</option>
-              <option value="grid">Square Graph Grid</option>
-              <option value="coordinate">XY Coordinate Plane</option>
-              <option value="isometric">Isometric Dots</option>
+              <option value="grid">Square Grid</option>
+              <option value="coordinate">XY Plane</option>
+              <option value="isometric">Isometric</option>
               <option value="polar">Polar Grid</option>
-              <option value="lined">Ruled Notebook</option>
+              <option value="lined">Ruled Lines</option>
               {currentSlide.backgroundType === 'pdf' && <option value="pdf">PDF Page</option>}
               {currentSlide.backgroundType === 'image' && <option value="image">Image Slide</option>}
             </select>
 
-            {/* Import PDF directly into slideshow */}
+            {/* Import PDF */}
             {!isReadOnlyLink && (
               <div className="relative">
                 <button
@@ -1082,13 +913,14 @@ export default function App() {
                     closeAllToolMenus();
                     setShowPdfMenu(next);
                   }}
-                  className="px-3.5 py-2 bg-white border border-slate-300 hover:bg-slate-100 rounded-xl text-sm font-medium text-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap"
+                  className="h-8 px-2 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg text-xs font-medium text-slate-800 inline-flex items-center gap-1 whitespace-nowrap"
+                  title="Import PDF into Slideshow"
                 >
-                  <FileUp className="w-4.5 h-4.5 text-blue-700" />
-                  Import PDF
+                  <FileUp className="w-4 h-4 text-blue-700" />
+                  <span className="hidden sm:inline">PDF</span>
                 </button>
                 {showPdfMenu && (
-                  <div className="absolute right-0 mt-2 w-72 bg-white border border-slate-200 rounded-2xl shadow-xl p-2 z-50 space-y-1 text-sm">
+                  <div className="absolute right-0 mt-1.5 w-72 bg-white border border-slate-200 rounded-2xl shadow-xl p-2 z-50 space-y-1 text-sm">
                     <button
                       type="button"
                       onClick={() => {
@@ -1123,13 +955,18 @@ export default function App() {
                   closeAllToolMenus();
                   setShowSymbolPopover(next);
                 }}
-                className="px-3.5 py-2 bg-white border border-slate-300 hover:bg-slate-100 rounded-xl text-sm font-medium text-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap"
+                className={`h-8 px-2 border rounded-lg text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap ${
+                  showSymbolPopover
+                    ? 'bg-blue-50 border-blue-500 text-blue-900'
+                    : 'bg-white border-slate-200 hover:bg-slate-100 text-slate-800'
+                }`}
+                title="Insert Math Symbols"
               >
-                <Sigma className="w-4.5 h-4.5 text-blue-700" />
-                Symbols
+                <Sigma className="w-4 h-4 text-blue-700" />
+                <span className="hidden 2xl:inline">Symbols</span>
               </button>
               {showSymbolPopover && (
-                <div className="absolute right-0 mt-2 w-96 bg-white border border-slate-200 rounded-2xl shadow-xl p-4 z-50 space-y-3">
+                <div className="absolute right-0 mt-1.5 w-96 bg-white border border-slate-200 rounded-2xl shadow-xl p-4 z-50 space-y-3">
                   <div className="text-sm font-semibold text-slate-900">
                     Quick Math Symbols (Click to Insert)
                   </div>
@@ -1163,17 +1000,18 @@ export default function App() {
                   closeAllToolMenus();
                   setShowMathToolsMenu(next);
                 }}
-                className={`px-3.5 py-2 border rounded-xl text-sm font-medium inline-flex items-center gap-1.5 whitespace-nowrap ${
+                className={`h-8 px-2 border rounded-lg text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap ${
                   virtualTools.ruler || virtualTools.protractor || virtualTools.compass || currentSlide.curtain?.enabled
                     ? 'bg-sky-50 border-sky-500 text-sky-900'
-                    : 'bg-white border-slate-300 hover:bg-slate-100 text-slate-800'
+                    : 'bg-white border-slate-200 hover:bg-slate-100 text-slate-800'
                 }`}
+                title="Geometry Instruments & Screen Shade"
               >
-                <Compass className="w-4.5 h-4.5 text-sky-700" />
-                Instruments
+                <Compass className="w-4 h-4 text-sky-700" />
+                <span className="hidden 2xl:inline">Instruments</span>
               </button>
               {showMathToolsMenu && (
-                <div className="absolute right-0 mt-2 w-64 bg-white border border-slate-200 rounded-2xl shadow-xl p-2.5 z-50 space-y-1.5 text-sm">
+                <div className="absolute right-0 mt-1.5 w-64 bg-white border border-slate-200 rounded-2xl shadow-xl p-2.5 z-50 space-y-1.5 text-sm">
                   <button
                     type="button"
                     onClick={() => {
@@ -1245,147 +1083,6 @@ export default function App() {
               )}
             </div>
 
-            {/* Text Formatting Bar when a text box is selected */}
-            {selectedElement && selectedElement.kind === 'text' && (
-              <div className="flex flex-wrap items-center gap-1.5 bg-white border border-slate-300 rounded-xl px-2.5 py-1.5">
-                <select
-                  value={selectedElement.fontFamily}
-                  onChange={(e) =>
-                    handleSlideChange((prev) => ({
-                      ...prev,
-                      elements: prev.elements.map((el) =>
-                        el.id === selectedElement.id && el.kind === 'text'
-                          ? { ...el, fontFamily: e.target.value as FontFamilyOption }
-                          : el,
-                      ),
-                    }))
-                  }
-                  style={{
-                    fontFamily:
-                      TEXT_FONT_OPTIONS.find((f) => f.value === selectedElement.fontFamily)
-                        ?.cssFamily,
-                  }}
-                  className="text-sm bg-transparent focus:outline-none max-w-[150px]"
-                  title="Text Font"
-                >
-                  {TEXT_FONT_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value} style={{ fontFamily: opt.cssFamily }}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="number"
-                  min={10}
-                  max={144}
-                  value={selectedElement.fontSize}
-                  onChange={(e) =>
-                    handleSlideChange((prev) => ({
-                      ...prev,
-                      elements: prev.elements.map((el) =>
-                        el.id === selectedElement.id && el.kind === 'text'
-                          ? { ...el, fontSize: Math.max(10, Math.min(144, Number(e.target.value) || 18)) }
-                          : el,
-                      ),
-                    }))
-                  }
-                  className="w-14 text-sm font-mono-math text-center border-l border-slate-200 pl-1"
-                  title="Font Size (or drag bottom-right corner on board)"
-                />
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleSlideChange((prev) => ({
-                      ...prev,
-                      elements: prev.elements.map((el) =>
-                        el.id === selectedElement.id && el.kind === 'text'
-                          ? { ...el, bold: !el.bold }
-                          : el,
-                      ),
-                    }))
-                  }
-                  className={`p-1.5 rounded-lg ${selectedElement.bold ? 'bg-slate-200' : 'hover:bg-slate-100'}`}
-                  title="Bold"
-                >
-                  <Bold className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleSlideChange((prev) => ({
-                      ...prev,
-                      elements: prev.elements.map((el) =>
-                        el.id === selectedElement.id && el.kind === 'text'
-                          ? { ...el, italic: !el.italic }
-                          : el,
-                      ),
-                    }))
-                  }
-                  className={`p-1.5 rounded-lg ${selectedElement.italic ? 'bg-slate-200' : 'hover:bg-slate-100'}`}
-                  title="Italic"
-                >
-                  <Italic className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleSlideChange((prev) => ({
-                      ...prev,
-                      elements: prev.elements.map((el) =>
-                        el.id === selectedElement.id && el.kind === 'text'
-                          ? { ...el, underline: !el.underline }
-                          : el,
-                      ),
-                    }))
-                  }
-                  className={`p-1.5 rounded-lg ${selectedElement.underline ? 'bg-slate-200' : 'hover:bg-slate-100'}`}
-                  title="Underline"
-                >
-                  <Underline className="w-4 h-4" />
-                </button>
-                <div className="h-5 w-[1px] bg-slate-200 mx-0.5" />
-                {PEN_COLORS.slice(0, 7).map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() =>
-                      handleSlideChange((prev) => ({
-                        ...prev,
-                        elements: prev.elements.map((el) =>
-                          el.id === selectedElement.id && el.kind === 'text'
-                            ? { ...el, color: c }
-                            : el,
-                        ),
-                      }))
-                    }
-                    style={{ backgroundColor: c }}
-                    className={`w-5 h-5 rounded-full border ${
-                      selectedElement.color === c
-                        ? 'ring-2 ring-blue-600 ring-offset-1'
-                        : 'border-slate-300'
-                    }`}
-                    title={`Text color ${c}`}
-                  />
-                ))}
-                <input
-                  type="color"
-                  value={selectedElement.color}
-                  onChange={(e) =>
-                    handleSlideChange((prev) => ({
-                      ...prev,
-                      elements: prev.elements.map((el) =>
-                        el.id === selectedElement.id && el.kind === 'text'
-                          ? { ...el, color: e.target.value }
-                          : el,
-                      ),
-                    }))
-                  }
-                  className="w-6 h-6 rounded cursor-pointer border border-slate-300"
-                  title="Custom text color"
-                />
-              </div>
-            )}
-
             {/* Gesture & Touch Discrimination Settings */}
             <div className="relative">
               <button
@@ -1395,13 +1092,18 @@ export default function App() {
                   closeAllToolMenus();
                   setShowGesturePopover(next);
                 }}
-                className="px-3.5 py-2 bg-white border border-slate-300 hover:bg-slate-100 rounded-xl text-sm font-medium text-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap"
+                className={`h-8 px-2 border rounded-lg text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap ${
+                  showGesturePopover
+                    ? 'bg-slate-100 border-slate-400 text-slate-900'
+                    : 'bg-white border-slate-200 hover:bg-slate-100 text-slate-800'
+                }`}
+                title="Touch, Stylus & Gesture Settings"
               >
-                <SlidersHorizontal className="w-4.5 h-4.5 text-slate-700" />
-                Gestures
+                <SlidersHorizontal className="w-4 h-4 text-slate-700" />
+                <span className="hidden 2xl:inline">Gestures</span>
               </button>
               {showGesturePopover && (
-                <div className="absolute right-0 mt-2 w-80 bg-white border border-slate-200 rounded-2xl shadow-xl p-4 z-50 space-y-3 text-sm">
+                <div className="absolute right-0 mt-1.5 w-80 bg-white border border-slate-200 rounded-2xl shadow-xl p-4 z-50 space-y-3 text-sm">
                   <div className="font-semibold text-slate-900">Touch & Input Recognition</div>
                   <label className="flex items-start gap-2.5 cursor-pointer">
                     <input
@@ -1482,96 +1184,48 @@ export default function App() {
               )}
             </div>
 
-            {/* Box-Select Part of Annotation -> Math Type */}
+            <div className="h-5 w-[1px] bg-slate-200 mx-0.5" />
+
+            {/* Export PDF */}
             <button
               type="button"
-              disabled={isReadOnlyLink}
-              onClick={() => {
-                closeAllToolMenus();
-                setMathSelectMode((m) => !m);
-              }}
-              className={`px-3.5 py-2 border rounded-xl text-sm font-medium inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-40 ${
-                mathSelectMode
-                  ? 'bg-blue-700 border-blue-700 text-white'
-                  : 'bg-white border-slate-300 hover:bg-slate-100 text-slate-800'
-              }`}
-              title="Drag a box over part of your handwriting to turn just that equation into math type"
+              onClick={() => exportDeckToPdf(deck)}
+              className="h-8 px-2 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg text-xs font-medium text-slate-700 inline-flex items-center gap-1 whitespace-nowrap"
+              title="Export Slideshow to PDF"
+              aria-label="Export PDF"
             >
-              <Crop className="w-4.5 h-4.5" />
-              {mathSelectMode ? 'Cancel Box' : 'Box to Math'}
+              <FileDown className="w-4 h-4 text-slate-700" />
+              <span className="hidden 2xl:inline">Export</span>
             </button>
 
-            {/* AI Handwriting & Math Equation Recognition */}
-            <button
-              type="button"
-              disabled={isReadOnlyLink}
-              onClick={() => runHandwritingRecognition()}
-              className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white rounded-xl text-sm font-medium inline-flex items-center gap-1.5 whitespace-nowrap"
-              title="Convert handwritten notes or selected ink into typed text, LaTeX, or step-by-step solutions"
-            >
-              <Sparkles className="w-4.5 h-4.5 text-sky-400" />
-              {selectedStrokeIds.length > 0
-                ? `Math Type (${selectedStrokeIds.length})`
-                : 'Recognize Math'}
-            </button>
-          </div>
-
-          {/* Right: Fit Width, Zoom + Teacher Account / Save */}
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={fitWidthToViewport}
-              className="px-3 py-2 bg-white border border-slate-300 hover:bg-slate-100 rounded-xl text-sm font-medium text-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap"
-              title="Fit Slide Horizontally to Screen Width"
-            >
-              <MoveHorizontal className="w-4.5 h-4.5 text-blue-700" />
-              <span>Fit Width</span>
-            </button>
-            <div className="flex items-center border border-slate-300 bg-white rounded-xl text-sm">
-              <button
-                type="button"
-                onClick={() => zoomByFactor(0.85)}
-                className="p-2 hover:bg-slate-100 rounded-l-xl"
-                title="Zoom Out"
-              >
-                <ZoomOut className="w-4.5 h-4.5" />
-              </button>
-              <button
-                type="button"
-                onClick={fitBoardToViewport}
-                className="px-2.5 py-1.5 font-mono-math text-slate-700 hover:bg-slate-100"
-                title="Fit Whole Page to Screen"
-              >
-                {Math.round(viewport.scale * 100)}%
-              </button>
-              <button
-                type="button"
-                onClick={() => zoomByFactor(1.15)}
-                className="p-2 hover:bg-slate-100 rounded-r-xl"
-                title="Zoom In"
-              >
-                <ZoomIn className="w-4.5 h-4.5" />
-              </button>
-            </div>
-
+            {/* Save / Account */}
             {user ? (
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1">
                 <button
                   type="button"
                   onClick={handleSavePersonalNow}
-                  className="px-3 py-2 bg-white border border-slate-300 hover:bg-slate-100 rounded-xl text-sm font-medium text-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap"
+                  className="h-8 px-2 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg text-xs font-medium text-slate-800 inline-flex items-center gap-1 whitespace-nowrap"
+                  title={
+                    syncStatus === 'saving'
+                      ? 'Saving to Personal Library...'
+                      : syncStatus === 'saved'
+                        ? 'Saved to Personal Library'
+                        : 'Save Copy to Personal Library'
+                  }
                 >
-                  <Save className="w-4.5 h-4.5 text-blue-700" />
-                  {syncStatus === 'saving'
-                    ? 'Saving...'
-                    : syncStatus === 'saved'
-                      ? 'Saved'
-                      : 'Save Copy'}
+                  <Save className="w-3.5 h-3.5 text-blue-700" />
+                  <span className="hidden xl:inline">
+                    {syncStatus === 'saving'
+                      ? 'Saving...'
+                      : syncStatus === 'saved'
+                        ? 'Saved'
+                        : 'Save'}
+                  </span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowLibraryModal(true)}
-                  className="px-3 py-2 bg-slate-200/70 hover:bg-slate-200 rounded-xl text-sm font-medium text-slate-800 max-w-[140px] truncate"
+                  className="h-8 px-2 bg-slate-100 hover:bg-slate-200 rounded-lg text-xs font-medium text-slate-700 max-w-[92px] truncate"
                   title={user.email || ''}
                 >
                   {user.email?.split('@')[0] || user.displayName}
@@ -1581,14 +1235,29 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleSignIn}
-                className="px-3.5 py-2 bg-white border border-slate-300 hover:bg-slate-100 rounded-xl text-sm font-medium text-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap"
+                className="h-8 px-2.5 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg text-xs font-medium text-slate-800 inline-flex items-center gap-1 whitespace-nowrap"
+                title="Teacher Google Sign In"
               >
-                <LogIn className="w-4.5 h-4.5 text-blue-700" />
-                Teacher Sign In
+                <LogIn className="w-3.5 h-3.5 text-blue-700" />
+                <span className="hidden lg:inline">Sign In</span>
               </button>
             )}
+
+            {/* Primary Present CTA */}
+            <button
+              type="button"
+              onClick={() => {
+                closeAllToolMenus();
+                setPresentMode(true);
+                setSelectedElementId(null);
+              }}
+              className="h-8 px-3 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ml-0.5"
+            >
+              <Presentation className="w-4 h-4" />
+              <span>Present</span>
+            </button>
           </div>
-        </div>
+        </header>
       )}
 
       {/* Main Board Area */}
@@ -1597,9 +1266,8 @@ export default function App() {
         {!isReadOnlyLink && (
           <aside className="w-[82px] bg-white border-r border-slate-200 flex flex-col items-center py-1.5 gap-0.5 z-30 shrink-0">
             <ToolButton
-              active={toolMode === 'select' && !mathSelectMode}
+              active={toolMode === 'select'}
               onClick={() => {
-                setMathSelectMode(false);
                 setToolMode('select');
                 closeAllToolMenus();
               }}
@@ -1610,7 +1278,6 @@ export default function App() {
             <ToolButton
               active={toolMode === 'pan'}
               onClick={() => {
-                setMathSelectMode(false);
                 setSelectedStrokeIds([]);
                 setToolMode('pan');
                 closeAllToolMenus();
@@ -1627,7 +1294,6 @@ export default function App() {
                 onClick={() => {
                   const next = toolMode === 'pen' ? !showPenMenu : true;
                   closeAllToolMenus();
-                  setMathSelectMode(false);
                   setSelectedStrokeIds([]);
                   setToolMode('pen');
                   setShowPenMenu(next);
@@ -1732,7 +1398,6 @@ export default function App() {
                 onClick={() => {
                   const next = toolMode === 'eraser' ? !showEraserMenu : true;
                   closeAllToolMenus();
-                  setMathSelectMode(false);
                   setSelectedStrokeIds([]);
                   setToolMode('eraser');
                   setShowEraserMenu(next);
@@ -1804,7 +1469,6 @@ export default function App() {
               active={false}
               onClick={() => {
                 closeAllToolMenus();
-                setMathSelectMode(false);
                 setSelectedStrokeIds([]);
                 if (currentSlide.strokes.length === 0) {
                   showToast('No ink on this slide to clear.');
@@ -1823,7 +1487,6 @@ export default function App() {
               active={false}
               onClick={() => {
                 closeAllToolMenus();
-                setMathSelectMode(false);
                 setSelectedElementId(null);
                 if (currentSlide.elements.length === 0) {
                   showToast('No objects on this slide to clear.');
@@ -1844,7 +1507,6 @@ export default function App() {
                 onClick={() => {
                   const next = toolMode === 'shape' ? !showShapeMenu : true;
                   closeAllToolMenus();
-                  setMathSelectMode(false);
                   setSelectedStrokeIds([]);
                   setToolMode('shape');
                   setShowShapeMenu(next);
@@ -1889,7 +1551,6 @@ export default function App() {
             <ToolButton
               active={toolMode === 'text'}
               onClick={() => {
-                setMathSelectMode(false);
                 setSelectedStrokeIds([]);
                 setToolMode('text');
                 closeAllToolMenus();
@@ -1901,7 +1562,6 @@ export default function App() {
             <ToolButton
               active={toolMode === 'laser'}
               onClick={() => {
-                setMathSelectMode(false);
                 setSelectedStrokeIds([]);
                 setToolMode('laser');
                 closeAllToolMenus();
@@ -1947,30 +1607,10 @@ export default function App() {
             onStartCanvasInteraction={closeAllToolMenus}
             selectedStrokeIds={selectedStrokeIds}
             onSelectStrokes={setSelectedStrokeIds}
-            mathSelectMode={mathSelectMode}
-            onRecognizeStrokes={(ids) => {
-              setMathSelectMode(false);
-              runHandwritingRecognition(ids);
-            }}
           />
 
-          {/* Box-to-Math Instruction Banner */}
-          {mathSelectMode && !isReadOnlyLink && (
-            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 bg-blue-700 text-white rounded-2xl shadow-xl px-4 py-2 flex items-center gap-3 text-sm font-medium">
-              <Crop className="w-4.5 h-4.5 shrink-0" />
-              <span>Drag a box around any handwritten equation to convert it into Math Type</span>
-              <button
-                type="button"
-                onClick={() => setMathSelectMode(false)}
-                className="px-2.5 py-1 bg-white/15 hover:bg-white/25 rounded-lg text-xs font-semibold"
-              >
-                Cancel
-              </button>
-            </div>
-          )}
-
           {/* Quick Floating Color & Discrete Size Strip (Pen / Shape) — Available in Edit & Present Mode */}
-          {!isReadOnlyLink && !mathSelectMode && (toolMode === 'pen' || toolMode === 'shape') && (
+          {!isReadOnlyLink && (toolMode === 'pen' || toolMode === 'shape') && (
             <div className="absolute top-3 left-3 z-20 bg-white/95 border border-slate-200 rounded-2xl shadow-md px-3.5 py-2 flex items-center gap-2">
               {PEN_COLORS.slice(0, 7).map((c) => (
                 <button
@@ -2031,7 +1671,6 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   closeAllToolMenus();
-                  setMathSelectMode(false);
                   setSelectedStrokeIds([]);
                   setToolMode('eraser');
                 }}
@@ -2045,7 +1684,7 @@ export default function App() {
           )}
 
           {/* Quick Floating Eraser Circles Strip — Available in Edit & Present Mode */}
-          {!isReadOnlyLink && !mathSelectMode && toolMode === 'eraser' && (
+          {!isReadOnlyLink && toolMode === 'eraser' && (
             <div className="absolute top-3 left-3 z-20 bg-white/95 border border-slate-200 rounded-2xl shadow-md px-3.5 py-2 flex items-center gap-2">
               <span className="text-sm font-semibold text-slate-500 mr-0.5">Eraser:</span>
               {ERASER_SIZES.map((sz, idx) => {
@@ -2090,8 +1729,8 @@ export default function App() {
             </div>
           )}
 
-          {/* Text Formatting Bar in Present Mode when a text box is selected */}
-          {presentMode && !isReadOnlyLink && selectedElement && selectedElement.kind === 'text' && (
+          {/* Text Formatting Bar — Floating Overlay in both Edit & Present Modes */}
+          {!isReadOnlyLink && selectedElement && selectedElement.kind === 'text' && (
             <div
               onPointerDown={(e) => e.stopPropagation()}
               className="absolute top-3 right-3 z-20 flex flex-wrap items-center gap-2 bg-white/95 border border-slate-200 rounded-2xl shadow-md px-3.5 py-2 max-w-[92vw]"
@@ -2442,37 +2081,6 @@ export default function App() {
                       </div>
                     )}
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      closeAllToolMenus();
-                      setMathSelectMode((m) => !m);
-                    }}
-                    className={`px-3 py-2 rounded-xl inline-flex items-center gap-1.5 text-sm font-medium whitespace-nowrap ${
-                      mathSelectMode ? 'bg-blue-600' : 'hover:bg-slate-800'
-                    }`}
-                    title="Box-select part of your handwriting to convert to Math Type"
-                  >
-                    <Crop className="w-5 h-5" />
-                    <span className="hidden lg:inline">
-                      {mathSelectMode ? 'Cancel Box' : 'Box to Math'}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => runHandwritingRecognition()}
-                    className="px-3 py-2 rounded-xl hover:bg-slate-800 inline-flex items-center gap-1.5 text-sm font-medium whitespace-nowrap"
-                    title="Recognize Handwritten Math"
-                  >
-                    <Sparkles className="w-5 h-5 text-sky-400" />
-                    <span className="hidden lg:inline">
-                      {selectedStrokeIds.length > 0
-                        ? `Math Type (${selectedStrokeIds.length})`
-                        : 'Recognize Math'}
-                    </span>
-                  </button>
                 </>
               )}
 
@@ -2532,6 +2140,49 @@ export default function App() {
             </div>
           )}
 
+          {/* Compact Floating Zoom & Fit Width Control (Edit Mode) */}
+          {!presentMode && (
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              className="absolute bottom-3 right-3 z-20 bg-white/95 backdrop-blur-sm border border-slate-200 rounded-xl shadow-md px-1.5 py-1 flex items-center gap-1 text-xs"
+            >
+              <button
+                type="button"
+                onClick={fitWidthToViewport}
+                className="px-2 py-1 hover:bg-slate-100 rounded-lg font-medium text-slate-700 inline-flex items-center gap-1 whitespace-nowrap"
+                title="Fit Slide Horizontally to Screen Width"
+              >
+                <MoveHorizontal className="w-3.5 h-3.5 text-blue-700" />
+                <span>Fit Width</span>
+              </button>
+              <div className="h-4 w-[1px] bg-slate-200" />
+              <button
+                type="button"
+                onClick={() => zoomByFactor(0.85)}
+                className="p-1 hover:bg-slate-100 rounded-lg text-slate-700"
+                title="Zoom Out"
+              >
+                <ZoomOut className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={fitBoardToViewport}
+                className="px-1.5 py-1 font-mono-math text-slate-700 hover:bg-slate-100 rounded-lg tabular-nums"
+                title="Fit Whole Page to Screen"
+              >
+                {Math.round(viewport.scale * 100)}%
+              </button>
+              <button
+                type="button"
+                onClick={() => zoomByFactor(1.15)}
+                className="p-1 hover:bg-slate-100 rounded-lg text-slate-700"
+                title="Zoom In"
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           {/* Read-Only Cloud Link Banner */}
           {isReadOnlyLink && (
             <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 bg-white border border-slate-300 rounded-xl shadow-md px-4 py-2 flex items-center gap-3 text-sm">
@@ -2560,12 +2211,12 @@ export default function App() {
         </main>
       </div>
 
-      {/* Bottom Slide Strip (Edit Mode) — Quick Prev/Next on bottom-left */}
+      {/* Compact Bottom Slide Strip (Edit Mode, 48px) */}
       {!presentMode && (
-        <footer className="h-16 px-5 bg-white border-t border-slate-200 flex items-center justify-between gap-4 shrink-0 z-20">
-          <div className="flex items-center gap-3 min-w-0">
+        <footer className="h-12 px-3 bg-white border-t border-slate-200 flex items-center justify-between gap-3 shrink-0 z-20">
+          <div className="flex items-center gap-2.5 min-w-0">
             {/* Bottom-Left Quick Prev / Next Navigation */}
-            <div className="flex items-center gap-1 border border-slate-200 rounded-xl px-1.5 py-1 bg-slate-50 shrink-0">
+            <div className="flex items-center gap-0.5 border border-slate-200 rounded-lg px-1 py-0.5 bg-slate-50 shrink-0">
               <button
                 type="button"
                 disabled={currentSlideIdx === 0}
@@ -2573,12 +2224,12 @@ export default function App() {
                   setCurrentSlideIdx((i) => Math.max(0, i - 1));
                   setSelectedElementId(null);
                 }}
-                className="p-2 hover:bg-white rounded-lg disabled:opacity-35 text-slate-700"
+                className="p-1 hover:bg-white rounded-md disabled:opacity-35 text-slate-700"
                 title="Previous Slide"
               >
-                <ChevronLeft className="w-5 h-5" />
+                <ChevronLeft className="w-4 h-4" />
               </button>
-              <span className="text-sm font-mono-math text-slate-700 px-1.5 tabular-nums whitespace-nowrap">
+              <span className="text-xs font-mono-math text-slate-700 px-1.5 tabular-nums whitespace-nowrap">
                 {currentSlideIdx + 1} / {deck.slides.length}
               </span>
               <button
@@ -2588,10 +2239,10 @@ export default function App() {
                   setCurrentSlideIdx((i) => Math.min(deck.slides.length - 1, i + 1));
                   setSelectedElementId(null);
                 }}
-                className="p-2 hover:bg-white rounded-lg disabled:opacity-35 text-slate-700"
+                className="p-1 hover:bg-white rounded-md disabled:opacity-35 text-slate-700"
                 title="Next Slide"
               >
-                <ChevronRight className="w-5 h-5" />
+                <ChevronRight className="w-4 h-4" />
               </button>
             </div>
 
@@ -2680,7 +2331,7 @@ export default function App() {
                       setSelectedElementId(null);
                     }}
                     title={canReorder ? 'Click to switch slide · Drag to reorder' : s.title}
-                    className={`px-3.5 py-2 rounded-xl text-sm font-medium whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-all select-none ${
+                    className={`px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 inline-flex items-center gap-1 transition-all select-none ${
                       canReorder ? 'cursor-grab active:cursor-grabbing touch-none' : ''
                     } ${
                       idx === currentSlideIdx
@@ -2696,7 +2347,7 @@ export default function App() {
                   >
                     {canReorder && (
                       <GripVertical
-                        className={`w-3.5 h-3.5 shrink-0 ${
+                        className={`w-3 h-3 shrink-0 ${
                           idx === currentSlideIdx ? 'text-blue-200' : 'text-slate-400'
                         }`}
                       />
@@ -2710,40 +2361,31 @@ export default function App() {
           </div>
 
           {!isReadOnlyLink && (
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => pdfAppendInputRef.current?.click()}
-                className="px-3.5 py-2 bg-white border border-slate-300 hover:bg-slate-100 text-slate-800 text-sm font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap"
-                title="Import PDF pages into slideshow"
-              >
-                <FileUp className="w-4.5 h-4.5 text-blue-700" />
-                Import PDF
-              </button>
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={addSlide}
-                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap"
+                className="h-8 px-3 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1 whitespace-nowrap"
               >
-                <Plus className="w-4.5 h-4.5" />
+                <Plus className="w-3.5 h-3.5" />
                 Add Slide
               </button>
               <button
                 type="button"
                 onClick={duplicateSlide}
-                className="p-2.5 border border-slate-300 hover:bg-slate-100 rounded-xl text-slate-700"
+                className="w-8 h-8 border border-slate-200 hover:bg-slate-100 rounded-lg text-slate-700 inline-flex items-center justify-center"
                 title="Duplicate Slide"
               >
-                <CopyPlus className="w-4.5 h-4.5" />
+                <CopyPlus className="w-4 h-4" />
               </button>
               <button
                 type="button"
                 disabled={deck.slides.length <= 1}
                 onClick={deleteCurrentSlide}
-                className="p-2.5 border border-slate-300 hover:bg-red-50 hover:text-red-700 disabled:opacity-35 rounded-xl text-slate-700"
+                className="w-8 h-8 border border-slate-200 hover:bg-red-50 hover:text-red-700 disabled:opacity-35 rounded-lg text-slate-700 inline-flex items-center justify-center"
                 title="Delete Slide"
               >
-                <Trash2 className="w-4.5 h-4.5" />
+                <Trash2 className="w-4 h-4" />
               </button>
             </div>
           )}
@@ -3014,153 +2656,9 @@ export default function App() {
         />
       )}
 
-      {/* AI Handwriting & Math Equation Recognition Modal */}
-      {recognitionState.open && (
-        <MathRecognitionModal
-          loading={recognitionState.loading}
-          error={recognitionState.error}
-          result={recognitionState.result}
-          previewDataUrl={recognitionState.previewDataUrl}
-          hasSelectedStrokes={
-            recognitionState.targetStrokeIds.length > 0 &&
-            recognitionState.targetStrokeIds.length < currentSlide.strokes.length
-          }
-          onClose={() => setRecognitionState((p) => ({ ...p, open: false }))}
-          onInsertEquation={(res) => {
-            const box = recognitionState.targetBounds;
-            insertBoardElement({
-              id: createId('eq'),
-              kind: 'equation',
-              x: box ? box.x : 160,
-              y: box ? box.y : 160,
-              w: box ? Math.max(320, box.w) : 400,
-              h: box ? Math.max(105, box.h) : 120,
-              latex: res.latex,
-              plainText: res.recognizedText,
-              color: '#1D4ED8',
-              fontSize: 22,
-              solution: res.solution,
-              steps: res.steps,
-              showSolution: false,
-            });
-          }}
-          onReplaceWithEquation={(res) => {
-            const removeSet = new Set(recognitionState.targetStrokeIds);
-            const box = recognitionState.targetBounds;
-            const eqId = createId('eq');
-            handleSlideChange(
-              (prev) => ({
-                ...prev,
-                strokes: prev.strokes.filter((s) => !removeSet.has(s.id)),
-                elements: [
-                  ...prev.elements,
-                  {
-                    id: eqId,
-                    kind: 'equation',
-                    x: box ? box.x : 160,
-                    y: box ? box.y : 160,
-                    w: box ? Math.max(320, box.w) : 400,
-                    h: box ? Math.max(105, box.h) : 120,
-                    latex: res.latex,
-                    plainText: res.recognizedText,
-                    color: '#1D4ED8',
-                    fontSize: 24,
-                    solution: res.solution,
-                    steps: res.steps,
-                    showSolution: false,
-                  },
-                ],
-              }),
-              true,
-            );
-            setSelectedStrokeIds([]);
-            setSelectedElementId(eqId);
-            setToolMode('select');
-          }}
-          onInsertRevealCard={(res) => {
-            const promptMath = (res.latex || res.recognizedText || '').trim();
-            insertBoardElement({
-              id: createId('rev'),
-              kind: 'reveal',
-              x: 180,
-              y: 180,
-              w: 400,
-              h: 170,
-              prompt: promptMath ? `Solve: $${promptMath}$` : 'Solve:',
-              answerLatex: res.solution,
-              answerText: res.solution,
-              revealed: false,
-              accentColor: '#059669',
-            });
-          }}
-          onInsertGraph={(expr) => {
-            insertBoardElement({
-              id: createId('grp'),
-              kind: 'graph',
-              x: 140,
-              y: 140,
-              w: 440,
-              h: 330,
-              title: `Graph of ${expr}`,
-              functions: [{ id: createId('fn'), expr, color: '#1D4ED8', visible: true }],
-              points: [],
-              xMin: -8,
-              xMax: 8,
-              yMin: -8,
-              yMax: 8,
-            });
-          }}
-          onInsertText={(text) => {
-            const box = recognitionState.targetBounds;
-            insertBoardElement({
-              id: createId('txt'),
-              kind: 'text',
-              x: box ? box.x : 180,
-              y: box ? box.y : 180,
-              w: box ? Math.max(260, box.w) : 360,
-              h: box ? Math.max(70, box.h) : 80,
-              text,
-              color: '#0F172A',
-              fontSize: 22,
-              fontFamily: 'sans',
-            });
-          }}
-          onReplaceWithText={(text) => {
-            const removeSet = new Set(recognitionState.targetStrokeIds);
-            const box = recognitionState.targetBounds;
-            const txtId = createId('txt');
-            handleSlideChange(
-              (prev) => ({
-                ...prev,
-                strokes: prev.strokes.filter((s) => !removeSet.has(s.id)),
-                elements: [
-                  ...prev.elements,
-                  {
-                    id: txtId,
-                    kind: 'text',
-                    x: box ? box.x : 180,
-                    y: box ? box.y : 180,
-                    w: box ? Math.max(260, box.w) : 360,
-                    h: box ? Math.max(70, box.h) : 80,
-                    text,
-                    color: '#0F172A',
-                    fontSize: 22,
-                    fontFamily: 'sans',
-                  },
-                ],
-              }),
-              true,
-            );
-            setSelectedStrokeIds([]);
-            setSelectedElementId(txtId);
-            setToolMode('select');
-          }}
-        />
-      )}
-
       {/* Quiet Toast Feedback */}
       {toastMsg && (
-        <div className="fixed bottom-16 right-5 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-2.5 rounded-xl shadow-lg border border-slate-700">
+        <div className="fixed bottom-24 right-4 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-2.5 rounded-xl shadow-lg border border-slate-700">
           {toastMsg}
         </div>
       )}
