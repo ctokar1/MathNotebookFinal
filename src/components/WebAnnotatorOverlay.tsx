@@ -31,6 +31,7 @@ interface WebAnnotatorOverlayProps {
   dockSide: InkOverDockSide;
   isResizingSplit?: boolean;
   externalLoadRequest?: InkOverLoadRequest | null;
+  onActiveUrlChange?: (url: string) => void;
   onDockToMargin: (side: InkOverDockSide) => void;
   onUndockToOverlay: () => void;
   onDragHoverMarginChange?: (hoveringSide: InkOverDockSide | null) => void;
@@ -62,6 +63,7 @@ export function WebAnnotatorOverlay({
   dockSide,
   isResizingSplit = false,
   externalLoadRequest = null,
+  onActiveUrlChange,
   onDockToMargin,
   onUndockToOverlay,
   onDragHoverMarginChange,
@@ -97,6 +99,10 @@ export function WebAnnotatorOverlay({
     setUrlInput(externalLoadRequest.url);
     setActiveUrl(externalLoadRequest.url);
   }, [externalLoadRequest?.nonce, externalLoadRequest?.url]);
+
+  useEffect(() => {
+    onActiveUrlChange?.(activeUrl);
+  }, [activeUrl, onActiveUrlChange]);
 
   useEffect(() => {
     return () => {

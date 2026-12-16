@@ -13,6 +13,7 @@ import {
   CopyPlus,
   Eraser,
   EyeOff,
+  Feather,
   FileDown,
   FileUp,
   FolderOpen,
@@ -29,6 +30,7 @@ import {
   MousePointer2,
   MoveHorizontal,
   Pen,
+  Pencil,
   Plus,
   Presentation,
   Radio,
@@ -243,16 +245,13 @@ export default function App() {
   });
   const [showSymbolPopover, setShowSymbolPopover] = useState(false);
   const [showGesturePopover, setShowGesturePopover] = useState(false);
-  const [showPenMenu, setShowPenMenu] = useState(false);
-  const [showEraserMenu, setShowEraserMenu] = useState(false);
+  const [toolSettingsCollapsed, setToolSettingsCollapsed] = useState(false);
   const [showShapeMenu, setShowShapeMenu] = useState(false);
   const [showMathToolsMenu, setShowMathToolsMenu] = useState(false);
   const [showPdfMenu, setShowPdfMenu] = useState(false);
   const [showCanvasColorMenu, setShowCanvasColorMenu] = useState(false);
 
   const closeAllToolMenus = useCallback(() => {
-    setShowPenMenu(false);
-    setShowEraserMenu(false);
     setShowShapeMenu(false);
     setShowSymbolPopover(false);
     setShowMathToolsMenu(false);
@@ -280,6 +279,8 @@ export default function App() {
   const [inkOverMarginPreview, setInkOverMarginPreview] = useState<InkOverDockSide | null>(null);
   const [inkOverButtonDrag, setInkOverButtonDrag] = useState<{ x: number; y: number } | null>(null);
   const [inkOverLoadReq, setInkOverLoadReq] = useState<InkOverLoadRequest | null>(null);
+  const [inkOverActiveUrl, setInkOverActiveUrl] = useState('https://www.desmos.com/calculator');
+  const [fitWidthRequestNonce, setFitWidthRequestNonce] = useState(0);
   const workspaceRowRef = useRef<HTMLDivElement | null>(null);
   const inkOverDraggedRef = useRef(false);
   const isReadOnlyLink = deck.origin === 'cloud-link';
@@ -1121,7 +1122,7 @@ export default function App() {
     const cw = el.clientWidth;
     const ch = el.clientHeight;
     const pageH = currentSlide.canvasHeight || DEFAULT_PAGE_HEIGHT;
-    const scale = Math.max(0.4, Math.min(2.5, Number(((cw - 32) / PAGE_WIDTH).toFixed(3))));
+    const scale = Math.max(0.22, Math.min(2.5, Number(((cw - 32) / PAGE_WIDTH).toFixed(3))));
     const scaledH = pageH * scale;
     setViewport({
       scale,
@@ -1130,11 +1131,52 @@ export default function App() {
     });
   }, [currentSlide.canvasHeight]);
 
+  useEffect(() => {
+    if (fitWidthRequestNonce === 0) return;
+    let raf1 = 0;
+    let raf2 = 0;
+    raf1 = requestAnimationFrame(() => {
+      fitWidthToViewport();
+      raf2 = requestAnimationFrame(() => {
+        fitWidthToViewport();
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+    };
+  }, [fitWidthRequestNonce, fitWidthToViewport]);
+
+  const handleToggleDesmosMargin = useCallback(() => {
+    closeAllToolMenus();
+    const isDesmosDockedRight =
+      inkOverMode === 'docked' &&
+      inkOverDockSide === 'right' &&
+      inkOverActiveUrl.toLowerCase().includes('desmos.com');
+
+    if (isDesmosDockedRight) {
+      setInkOverMode('closed');
+      setFitWidthRequestNonce((n) => n + 1);
+      return;
+    }
+
+    const desmosUrl = 'https://www.desmos.com/calculator';
+    setInkOverLoadReq({
+      url: desmosUrl,
+      title: 'Desmos Calculator',
+      nonce: Date.now(),
+    });
+    setInkOverActiveUrl(desmosUrl);
+    setInkOverDockSide('right');
+    setInkOverMode('docked');
+    setFitWidthRequestNonce((n) => n + 1);
+  }, [closeAllToolMenus, inkOverActiveUrl, inkOverDockSide, inkOverMode]);
+
   const zoomByFactor = useCallback(
     (factor: number) => {
       const el = mainRef.current;
       setViewport((v) => {
-        const nextScale = Math.max(0.35, Math.min(3.0, Number((v.scale * factor).toFixed(3))));
+        const nextScale = Math.max(0.22, Math.min(3.0, Number((v.scale * factor).toFixed(3))));
         if (!el) return { ...v, scale: nextScale };
         const cx = el.clientWidth / 2;
         const cy = el.clientHeight / 2;
@@ -1882,182 +1924,41 @@ export default function App() {
               icon={Hand}
             />
 
-            {/* Pen + Flyout */}
-            <div className="relative">
-              <ToolButton
-                active={toolMode === 'pen'}
-                onClick={() => {
-                  const next = toolMode === 'pen' ? !showPenMenu : true;
-                  closeAllToolMenus();
-                  setSelectedStrokeIds([]);
+            {/* Pen (opens persistent vertical Tool Settings rail) */}
+            <ToolButton
+              active={toolMode === 'pen'}
+              onClick={() => {
+                closeAllToolMenus();
+                setSelectedStrokeIds([]);
+                if (toolMode === 'pen') {
+                  setToolSettingsCollapsed((c) => !c);
+                } else {
                   setToolMode('pen');
-                  setShowPenMenu(next);
-                }}
-                label="Pen"
-                tooltip="Pen & Highlighters"
-                icon={penType === 'highlighter' ? Highlighter : Pen}
-              />
-              {showPenMenu && (
-                <div className="absolute left-[80px] top-0 w-72 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-4 z-50 space-y-4">
-                  <div>
-                    <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-2">Pen Type</div>
-                    <div className="grid grid-cols-2 gap-2">
-                      {(
-                        [
-                          { id: 'ballpoint', label: 'Ballpoint' },
-                          { id: 'calligraphy', label: 'Calligraphy' },
-                          { id: 'highlighter', label: 'Highlighter' },
-                          { id: 'chalk', label: 'Chalk / Pencil' },
-                        ] as const
-                      ).map((pt) => (
-                        <button
-                          key={pt.id}
-                          type="button"
-                          onClick={() => {
-                            setPenType(pt.id);
-                            setToolMode('pen');
-                          }}
-                          className={`px-3 py-2.5 rounded-xl text-sm font-medium ${
-                            penType === pt.id
-                              ? 'bg-blue-700 text-white'
-                              : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
-                          }`}
-                        >
-                          {pt.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-2">Ink Color</div>
-                    <div className="flex flex-wrap gap-2 items-center">
-                      {PEN_COLORS.map((c) => (
-                        <button
-                          key={c}
-                          type="button"
-                          onClick={() => setPenColor(c)}
-                          style={{ backgroundColor: c }}
-                          className={`w-8 h-8 rounded-full border ${
-                            penColor === c ? 'ring-2 ring-blue-600 ring-offset-2 dark:ring-offset-slate-900' : 'border-slate-300 dark:border-slate-600'
-                          }`}
-                        />
-                      ))}
-                      <input
-                        type="color"
-                        value={penColor}
-                        onChange={(e) => setPenColor(e.target.value)}
-                        className="w-8 h-8 rounded-lg cursor-pointer border border-slate-300 dark:border-slate-600"
-                        title="Custom ink color"
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-2">Pen Size</div>
-                    <div className="grid grid-cols-5 gap-2">
-                      {PEN_SIZES.map((sz) => (
-                        <button
-                          key={sz}
-                          type="button"
-                          onClick={() => {
-                            setPenSize(sz);
-                            setToolMode('pen');
-                          }}
-                          className={`py-2 rounded-xl flex flex-col items-center justify-center gap-1 border text-xs font-mono-math ${
-                            penSize === sz
-                              ? 'bg-blue-700 text-white border-blue-700'
-                              : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
-                          }`}
-                          title={`${sz}px`}
-                        >
-                          <span
-                            className="rounded-full"
-                            style={{
-                              width: Math.min(18, Math.max(4, sz)),
-                              height: Math.min(18, Math.max(4, sz)),
-                              backgroundColor: penSize === sz || theme === 'dark' ? '#FFFFFF' : '#0F172A',
-                            }}
-                          />
-                          <span>{sz}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
+                  setToolSettingsCollapsed(false);
+                }
+              }}
+              label="Pen"
+              tooltip="Pen & Highlighters (vertical Tool Settings stay open while drawing)"
+              icon={penType === 'highlighter' ? Highlighter : Pen}
+            />
 
-            {/* Eraser + Flyout (Increasing Visual Circle Sizes; Circle-to-Erase built in) */}
-            <div className="relative">
-              <ToolButton
-                active={toolMode === 'eraser'}
-                onClick={() => {
-                  const next = toolMode === 'eraser' ? !showEraserMenu : true;
-                  closeAllToolMenus();
-                  setSelectedStrokeIds([]);
+            {/* Eraser (opens persistent vertical Tool Settings rail; Circle-to-Erase built in) */}
+            <ToolButton
+              active={toolMode === 'eraser'}
+              onClick={() => {
+                closeAllToolMenus();
+                setSelectedStrokeIds([]);
+                if (toolMode === 'eraser') {
+                  setToolSettingsCollapsed((c) => !c);
+                } else {
                   setToolMode('eraser');
-                  setShowEraserMenu(next);
-                }}
-                label="Eraser"
-                tooltip="Eraser (Drag to erase or circle items & tap center)"
-                icon={Eraser}
-              />
-              {showEraserMenu && (
-                <div className="absolute left-[80px] top-0 w-80 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-4 z-50 space-y-4">
-                  <div>
-                    <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-2">Eraser Size</div>
-                    <div className="flex items-center justify-between gap-1.5">
-                      {ERASER_SIZES.map((sz, idx) => {
-                        const dia = 9 + idx * 5;
-                        const active = eraserSize === sz;
-                        return (
-                          <button
-                            key={sz}
-                            type="button"
-                            onClick={() => {
-                              setEraserSize(sz);
-                              setToolMode('eraser');
-                            }}
-                            className={`w-11 h-11 rounded-full flex items-center justify-center border transition-colors ${
-                              active
-                                ? 'bg-blue-700 border-blue-700'
-                                : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
-                            }`}
-                            title={`Eraser diameter ${sz}px`}
-                            aria-label={`Eraser size ${idx + 1}`}
-                          >
-                            <span
-                              className="rounded-full border-2"
-                              style={{
-                                width: dia,
-                                height: dia,
-                                borderColor: active || theme === 'dark' ? '#FFFFFF' : '#334155',
-                                backgroundColor: active ? 'rgba(255,255,255,0.28)' : 'transparent',
-                              }}
-                            />
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-2.5">
-                      Drag to erase ink, or circle around strokes &amp; objects and tap the center to erase everything inside.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (currentSlide.strokes.length > 0) {
-                        handleSlideChange((prev) => ({ ...prev, strokes: [] }), true);
-                        showToast('Cleared all ink (tap Undo to restore)');
-                      }
-                      setShowEraserMenu(false);
-                    }}
-                    className="w-full px-3 py-2.5 border border-red-200 dark:border-red-900/70 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 rounded-xl text-sm font-medium"
-                  >
-                    Clear All Ink on Slide
-                  </button>
-                </div>
-              )}
-            </div>
+                  setToolSettingsCollapsed(false);
+                }
+              }}
+              label="Eraser"
+              tooltip="Eraser (Drag to erase or draw a circle & tap to erase inside)"
+              icon={Eraser}
+            />
 
             {/* Quick Erase All Ink Button on Left Bar */}
             <ToolButton
@@ -2217,6 +2118,32 @@ export default function App() {
                 icon={Globe}
               />
             </div>
+
+            <button
+              type="button"
+              onClick={handleToggleDesmosMargin}
+              aria-pressed={
+                inkOverMode === 'docked' &&
+                inkOverDockSide === 'right' &&
+                inkOverActiveUrl.toLowerCase().includes('desmos.com')
+              }
+              title="Toggle Desmos Calculator in right margin and fit canvas horizontally"
+              aria-label="Desmos Shortcut"
+              className={`w-16 h-[40px] rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                inkOverMode === 'docked' &&
+                inkOverDockSide === 'right' &&
+                inkOverActiveUrl.toLowerCase().includes('desmos.com')
+                  ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 ring-1 ring-emerald-500/60 shadow-2xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <img
+                src="/assets/aistudio/image_7f0ca81e.png"
+                alt="Desmos"
+                className="w-5 h-5 rounded-md object-cover shadow-2xs"
+              />
+              <span className="text-[11px] font-semibold leading-none">Desmos</span>
+            </button>
           </aside>
         )}
 
@@ -2252,127 +2179,239 @@ export default function App() {
             onDockWebframeToSide={dockSavedWebframeToSide}
           />
 
-          {/* Quick Floating Color & Discrete Size Strip (Pen / Shape) — Available in Edit & Present Mode */}
-          {!isReadOnlyLink && (toolMode === 'pen' || toolMode === 'shape') && (
-            <div className="absolute top-3 left-3 z-20 bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-md px-3.5 py-2 flex items-center gap-2">
-              {PEN_COLORS.slice(0, 7).map((rawC, idx) => {
-                const c = theme === 'dark' && idx === 0 ? '#F8FAFC' : rawC;
-                return (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => setPenColor(c)}
-                    style={{ backgroundColor: c }}
-                    className={`w-7 h-7 rounded-full border ${
-                      penColor === c ? 'ring-2 ring-blue-600 ring-offset-2 dark:ring-offset-slate-900' : 'border-slate-300 dark:border-slate-600'
-                    }`}
-                    title={`Ink color ${c}`}
-                  />
-                );
-              })}
-              <input
-                type="color"
-                value={penColor}
-                onChange={(e) => setPenColor(e.target.value)}
-                className="w-7 h-7 rounded-lg cursor-pointer border border-slate-300 dark:border-slate-600"
-                title="Custom ink color"
-              />
-              <div className="h-6 w-[1px] bg-slate-200 dark:bg-slate-700 mx-0.5" />
-              {PEN_SIZES.map((sz) => (
-                <button
-                  key={sz}
-                  type="button"
-                  onClick={() => setPenSize(sz)}
-                  className={`w-8 h-8 rounded-lg flex items-center justify-center ${
-                    penSize === sz ? 'bg-blue-700' : 'hover:bg-slate-100 dark:hover:bg-slate-800'
-                  }`}
-                  title={`Size ${sz}px`}
-                >
-                  <span
-                    className="rounded-full"
-                    style={{
-                      width: Math.min(16, Math.max(4, sz)),
-                      height: Math.min(16, Math.max(4, sz)),
-                      backgroundColor: penSize === sz || theme === 'dark' ? '#FFFFFF' : '#334155',
-                    }}
-                  />
-                </button>
-              ))}
-              <div className="h-6 w-[1px] bg-slate-200 dark:bg-slate-700 mx-0.5" />
+          {/* Persistent Vertical Tool Settings Bar (Pen / Shape / Eraser) — Stays Open While Using Tool */}
+          {!isReadOnlyLink && (toolMode === 'pen' || toolMode === 'shape' || toolMode === 'eraser') && (
+            toolSettingsCollapsed ? (
               <button
                 type="button"
-                onClick={() => {
-                  setToolMode('pen');
-                  setPenType(penType === 'highlighter' ? 'ballpoint' : 'highlighter');
-                }}
-                className={`px-3 py-1.5 rounded-lg text-sm font-medium ${
-                  penType === 'highlighter'
-                    ? 'bg-amber-100 dark:bg-amber-900/60 text-amber-900 dark:text-amber-200'
-                    : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => setToolSettingsCollapsed(false)}
+                className="absolute top-2.5 left-2.5 z-20 px-2.5 py-2 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border border-slate-200 dark:border-slate-700 rounded-xl shadow-md flex flex-col items-center gap-1 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                title="Show Tool Settings"
+                aria-label="Show Tool Settings"
               >
-                {penType === 'highlighter' ? 'Highlighter' : 'Pen'}
+                <SlidersHorizontal className="w-4 h-4 text-[#155DFC]" />
+                <span className="text-[10px] font-semibold leading-none">Settings</span>
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  closeAllToolMenus();
-                  setSelectedStrokeIds([]);
-                  setToolMode('eraser');
-                }}
-                className="px-3 py-1.5 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
-                title="Switch to Eraser"
+            ) : (
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                className="absolute top-2.5 left-2.5 z-20 w-[72px] max-h-[calc(100%-20px)] overflow-y-auto bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border border-slate-200 dark:border-slate-700 rounded-2xl shadow-lg p-1.5 flex flex-col items-center gap-1.5 select-none"
+                aria-label="Tool Settings"
               >
-                <Eraser className="w-4 h-4 text-slate-600 dark:text-slate-300" />
-                <span>Eraser</span>
-              </button>
-            </div>
-          )}
-
-          {/* Quick Floating Eraser Circles Strip — Available in Edit & Present Mode */}
-          {!isReadOnlyLink && toolMode === 'eraser' && (
-            <div className="absolute top-3 left-3 z-20 bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-md px-3.5 py-2 flex items-center gap-2">
-              <span className="text-sm font-semibold text-slate-500 dark:text-slate-400 mr-0.5">Eraser:</span>
-              {ERASER_SIZES.map((sz, idx) => {
-                const dia = 8 + idx * 5;
-                const active = eraserSize === sz;
-                return (
+                {/* Header + Collapse */}
+                <div className="w-full flex items-center justify-between px-1 pt-0.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    {toolMode === 'eraser' ? 'Eraser' : toolMode === 'shape' ? 'Shape' : 'Pen'}
+                  </span>
                   <button
-                    key={sz}
                     type="button"
-                    onClick={() => setEraserSize(sz)}
-                    className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors ${
-                      active ? 'bg-blue-700 shadow-sm' : 'hover:bg-slate-100 dark:hover:bg-slate-800'
-                    }`}
-                    title={`Eraser diameter ${sz}px (draw a loop anytime to circle-erase)`}
-                    aria-label={`Eraser size ${idx + 1}`}
+                    onClick={() => setToolSettingsCollapsed(true)}
+                    className="w-5 h-5 rounded-md flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    title="Minimize Tool Settings"
+                    aria-label="Minimize Tool Settings"
                   >
-                    <span
-                      className="rounded-full border-2"
-                      style={{
-                        width: dia,
-                        height: dia,
-                        borderColor: active || theme === 'dark' ? '#FFFFFF' : '#334155',
-                        backgroundColor: active ? 'rgba(255,255,255,0.28)' : 'rgba(51,65,85,0.08)',
-                      }}
-                    />
+                    <ChevronLeft className="w-3.5 h-3.5" />
                   </button>
-                );
-              })}
-              <div className="h-6 w-[1px] bg-slate-200 dark:bg-slate-700 mx-0.5" />
-              <button
-                type="button"
-                onClick={() => {
-                  closeAllToolMenus();
-                  setToolMode('pen');
-                }}
-                className="px-3 py-1.5 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
-                title="Switch back to Pen"
-              >
-                <Pen className="w-4 h-4 text-blue-700 dark:text-blue-400" />
-                <span>Pen</span>
-              </button>
-            </div>
+                </div>
+
+                {(toolMode === 'pen' || toolMode === 'shape') ? (
+                  <>
+                    {/* Pen Type (2x2 compact grid when Pen is active) */}
+                    {toolMode === 'pen' && (
+                      <>
+                        <div className="grid grid-cols-2 gap-1 w-full">
+                          {(
+                            [
+                              { id: 'ballpoint', label: 'Ballpoint', Icon: Pen },
+                              { id: 'calligraphy', label: 'Calligraphy', Icon: Feather },
+                              { id: 'highlighter', label: 'Highlighter', Icon: Highlighter },
+                              { id: 'chalk', label: 'Chalk / Pencil', Icon: Pencil },
+                            ] as const
+                          ).map(({ id, label, Icon }) => (
+                            <button
+                              key={id}
+                              type="button"
+                              onClick={() => {
+                                setPenType(id);
+                                setToolMode('pen');
+                              }}
+                              title={label}
+                              aria-label={label}
+                              className={`h-7 rounded-lg flex items-center justify-center transition-colors ${
+                                penType === id
+                                  ? 'bg-[#155DFC] text-white shadow-2xs'
+                                  : 'bg-slate-100/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                              }`}
+                            >
+                              <Icon className="w-3.5 h-3.5" />
+                            </button>
+                          ))}
+                        </div>
+                        <div className="w-11 h-[1px] bg-slate-200 dark:bg-slate-700" />
+                      </>
+                    )}
+
+                    {/* Ink Color Swatches (2-column vertical grid + custom picker) */}
+                    <div className="grid grid-cols-2 gap-1.5 w-full justify-items-center py-0.5">
+                      {PEN_COLORS.map((rawC, idx) => {
+                        const c = theme === 'dark' && idx === 0 ? '#F8FAFC' : rawC;
+                        const active = penColor === c;
+                        return (
+                          <button
+                            key={c}
+                            type="button"
+                            onClick={() => setPenColor(c)}
+                            style={{ backgroundColor: c }}
+                            className={`w-6 h-6 rounded-full border transition-transform ${
+                              active
+                                ? 'ring-2 ring-[#155DFC] ring-offset-1 dark:ring-offset-slate-900 scale-105'
+                                : 'border-slate-300 dark:border-slate-600 hover:scale-105'
+                            }`}
+                            title={`Ink color ${c}`}
+                            aria-label={`Ink color ${c}`}
+                          />
+                        );
+                      })}
+                      <label
+                        className="w-6 h-6 rounded-full cursor-pointer border border-slate-300 dark:border-slate-600 overflow-hidden flex items-center justify-center bg-gradient-to-tr from-rose-500 via-amber-400 to-sky-500 hover:scale-105 transition-transform"
+                        title="Custom ink color"
+                      >
+                        <input
+                          type="color"
+                          value={penColor}
+                          onChange={(e) => setPenColor(e.target.value)}
+                          className="opacity-0 w-full h-full cursor-pointer"
+                          aria-label="Custom ink color"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="w-11 h-[1px] bg-slate-200 dark:bg-slate-700" />
+
+                    {/* Stroke Size (Vertical Stack) */}
+                    <div className="flex flex-col gap-1 w-full">
+                      {PEN_SIZES.map((sz) => {
+                        const active = penSize === sz;
+                        return (
+                          <button
+                            key={sz}
+                            type="button"
+                            onClick={() => setPenSize(sz)}
+                            className={`h-7 w-full rounded-lg flex items-center justify-between px-2 text-[11px] font-mono-math transition-colors ${
+                              active
+                                ? 'bg-[#155DFC] text-white shadow-2xs'
+                                : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                            }`}
+                            title={`Stroke size ${sz}px`}
+                          >
+                            <span className="w-4 flex items-center justify-center">
+                              <span
+                                className="rounded-full"
+                                style={{
+                                  width: Math.min(14, Math.max(3, sz)),
+                                  height: Math.min(14, Math.max(3, sz)),
+                                  backgroundColor:
+                                    active || theme === 'dark' ? '#FFFFFF' : '#1E293B',
+                                }}
+                              />
+                            </span>
+                            <span>{sz}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="w-11 h-[1px] bg-slate-200 dark:bg-slate-700" />
+
+                    {/* Quick Switch to Eraser */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        closeAllToolMenus();
+                        setSelectedStrokeIds([]);
+                        setToolMode('eraser');
+                      }}
+                      className="w-full py-1.5 rounded-xl text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center gap-1 transition-colors"
+                      title="Switch to Eraser"
+                    >
+                      <Eraser className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                      <span>Erase</span>
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    {/* Eraser Sizes (Vertical Stack of Visual Circles) */}
+                    <div className="flex flex-col items-center gap-1.5 w-full py-0.5">
+                      {ERASER_SIZES.map((sz, idx) => {
+                        const dia = 8 + idx * 4.5;
+                        const active = eraserSize === sz;
+                        return (
+                          <button
+                            key={sz}
+                            type="button"
+                            onClick={() => setEraserSize(sz)}
+                            className={`w-10 h-10 rounded-full flex items-center justify-center border transition-colors ${
+                              active
+                                ? 'bg-[#155DFC] border-[#155DFC] shadow-sm'
+                                : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                            }`}
+                            title={`Eraser diameter ${sz}px (drag to erase or draw a circle to erase inside)`}
+                            aria-label={`Eraser size ${idx + 1}`}
+                          >
+                            <span
+                              className="rounded-full border-2"
+                              style={{
+                                width: dia,
+                                height: dia,
+                                borderColor: active || theme === 'dark' ? '#FFFFFF' : '#334155',
+                                backgroundColor: active
+                                  ? 'rgba(255,255,255,0.28)'
+                                  : 'rgba(51,65,85,0.08)',
+                              }}
+                            />
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="w-11 h-[1px] bg-slate-200 dark:bg-slate-700" />
+
+                    {/* Clear All Ink */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (currentSlide.strokes.length === 0) {
+                          showToast('No ink on this slide to clear.');
+                          return;
+                        }
+                        handleSlideChange((prev) => ({ ...prev, strokes: [] }), true);
+                        showToast('Cleared all ink on slide (tap Undo to restore)');
+                      }}
+                      className="w-full py-1.5 rounded-xl text-[11px] font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 flex items-center justify-center gap-1 transition-colors"
+                      title="Clear All Ink on Slide"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Clear</span>
+                    </button>
+
+                    {/* Quick Switch back to Pen */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        closeAllToolMenus();
+                        setToolMode('pen');
+                      }}
+                      className="w-full py-1.5 rounded-xl text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center gap-1 transition-colors"
+                      title="Switch back to Pen"
+                    >
+                      <Pen className="w-3.5 h-3.5 text-[#155DFC] dark:text-blue-400" />
+                      <span>Pen</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            )
           )}
 
           {/* Text Formatting Bar — Floating Overlay in both Edit & Present Modes */}
@@ -3037,13 +3076,20 @@ export default function App() {
                 dockSide={inkOverDockSide}
                 isResizingSplit={isResizingSplit}
                 externalLoadRequest={inkOverLoadReq}
+                onActiveUrlChange={setInkOverActiveUrl}
                 onDockToMargin={(side) => {
                   setInkOverDockSide(side);
                   setInkOverMode('docked');
                 }}
                 onUndockToOverlay={() => setInkOverMode('overlay')}
                 onDragHoverMarginChange={setInkOverMarginPreview}
-                onClose={() => setInkOverMode('closed')}
+                onClose={() => {
+                  const wasDocked = inkOverMode === 'docked';
+                  setInkOverMode('closed');
+                  if (wasDocked) {
+                    setFitWidthRequestNonce((n) => n + 1);
+                  }
+                }}
                 onCaptureToSlide={(dataUrl, title) => {
                   insertBoardElement({
                     id: createId('cap'),
@@ -3760,7 +3806,7 @@ function ToolButton({
       onClick={onClick}
       title={tooltip || label}
       aria-label={tooltip || label}
-      className={`w-16 h-[43px] rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors ${
+      className={`w-16 h-[40px] rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors ${
         active
           ? 'bg-[#155DFC] text-white shadow-sm'
           : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'

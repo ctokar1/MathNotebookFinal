@@ -423,7 +423,7 @@ export function WhiteboardCanvas({
       if (!container) return next;
       const cw = container.clientWidth;
       const ch = container.clientHeight;
-      const scale = Math.max(0.35, Math.min(3.0, next.scale));
+      const scale = Math.max(0.22, Math.min(3.0, next.scale));
       const scaledW = PAGE_WIDTH * scale;
       const scaledH = pageHeight * scale;
 
@@ -1593,7 +1593,7 @@ export function WhiteboardCanvas({
         const newCx = (pts[0].x + pts[1].x) / 2;
         const newCy = (pts[0].y + pts[1].y) / 2;
         const ratio = newDist / Math.max(pinchStartRef.current.dist, 1);
-        const nextScale = Math.max(0.35, Math.min(3.0, pinchStartRef.current.vp.scale * ratio));
+        const nextScale = Math.max(0.22, Math.min(3.0, pinchStartRef.current.vp.scale * ratio));
         onViewportChange(
           clampViewport({
             scale: nextScale,
@@ -1980,7 +1980,7 @@ export function WhiteboardCanvas({
       const mouseX = e.clientX - rect.left;
       const mouseY = e.clientY - rect.top;
       const factor = e.deltaY < 0 ? 1.08 : 0.92;
-      const nextScale = Math.max(0.35, Math.min(3.0, viewport.scale * factor));
+      const nextScale = Math.max(0.22, Math.min(3.0, viewport.scale * factor));
       const worldX = (mouseX - viewport.x) / viewport.scale;
       const worldY = (mouseY - viewport.y) / viewport.scale;
       onViewportChange(
