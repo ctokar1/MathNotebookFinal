@@ -264,6 +264,39 @@ export interface TeacherProfile {
   email: string;
   photoURL?: string;
   role: 'teacher';
+  classCode?: string;
+}
+
+export interface LiveClassSession {
+  classCode: string;
+  hostUid: string;
+  hostName: string;
+  deckId: string;
+  deckTitle: string;
+  isActive: boolean;
+  pacingMode: 'teacher';
+  activeSlideIndex: number;
+  activeSlideId: string;
+  slideCount: number;
+  updatedAtMs: number;
+}
+
+export interface LiveParticipant {
+  id: string;
+  displayName: string;
+  authType: 'google' | 'guest';
+  uid?: string;
+  joinedAtMs: number;
+  lastSeenAtMs: number;
+}
+
+export interface SavedJoinedClass {
+  classCode: string;
+  hostName: string;
+  lastDeckTitle: string;
+  studentName: string;
+  authType: 'google' | 'guest';
+  lastJoinedAtMs: number;
 }
 
 export interface LibraryDeckMeta {

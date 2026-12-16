@@ -28,12 +28,12 @@ export function InkOverIcon({ className = 'w-8 h-8', variant = 'brand' }: InkOve
       <defs>
         <linearGradient id={bgId} x1="0%" y1="0%" x2="100%" y2="100%">
           <stop offset="0%" stopColor="#1A65FF" />
-          <stop offset="100%" stopColor="#1352DF" />
+          <stop offset="100%" stopColor="#1250DC" />
         </linearGradient>
-        <linearGradient id={gridId} x1="0%" y1="35%" x2="0%" y2="100%">
+        <linearGradient id={gridId} x1="0%" y1="36%" x2="0%" y2="100%">
           <stop offset="0%" stopColor={gridColor} stopOpacity="0" />
-          <stop offset="32%" stopColor={gridColor} stopOpacity={isReversed ? '0.14' : '0.24'} />
-          <stop offset="100%" stopColor={gridColor} stopOpacity={isReversed ? '0.18' : '0.28'} />
+          <stop offset="30%" stopColor={gridColor} stopOpacity={isReversed ? '0.16' : '0.26'} />
+          <stop offset="100%" stopColor={gridColor} stopOpacity={isReversed ? '0.2' : '0.32'} />
         </linearGradient>
         <clipPath id={clipId}>
           <rect x="16" y="16" width="480" height="480" rx="112" />
@@ -43,7 +43,8 @@ export function InkOverIcon({ className = 'w-8 h-8', variant = 'brand' }: InkOve
       <rect x="16" y="16" width="480" height="480" rx="112" fill={bgFill} />
 
       <g clipPath={`url(#${clipId})`}>
-        <g stroke={`url(#${gridId})`} strokeWidth="2.6" strokeLinecap="round">
+        {/* Perspective diamond grid in lower half */}
+        <g stroke={`url(#${gridId})`} strokeWidth="2.8" strokeLinecap="round">
           <line x1="-20" y1="320" x2="220" y2="496" />
           <line x1="20" y1="278" x2="310" y2="496" />
           <line x1="76" y1="242" x2="404" y2="496" />
@@ -58,23 +59,25 @@ export function InkOverIcon({ className = 'w-8 h-8', variant = 'brand' }: InkOve
           <line x1="532" y1="336" x2="344" y2="498" />
         </g>
 
+        {/* Sweeping White Ink Stroke */}
         <path
-          d="M 62 326
-             C 96 276, 134 228, 174 238
-             C 208 247, 174 342, 206 355
-             C 238 368, 286 246, 448 256
-             C 456 256.5, 456 263, 447 265
-             C 298 286, 260 402, 198 394
-             C 148 387, 174 282, 150 274
-             C 126 266, 92 302, 68 331
-             C 63 336, 58 331, 62 326 Z"
+          d="M 54 334
+             C 94 276, 134 224, 176 236
+             C 212 246, 172 346, 206 360
+             C 242 374, 294 246, 456 264
+             C 464 265, 464 272, 454 274
+             C 304 294, 260 416, 194 406
+             C 142 398, 172 284, 148 275
+             C 122 266, 86 306, 62 339
+             C 56 345, 50 340, 54 334 Z"
           fill={fgFill}
         />
 
-        <g transform="translate(310, 202) rotate(33)">
-          <rect x="-28" y="-118" width="56" height="148" rx="24" fill={fgFill} />
-          <path d="M -25 38 L 25 38 L 16 64 L -16 64 Z" fill={fgFill} />
-          <path d="M -11 72 L 11 72 L 11 94 L -11 106 Z" fill={fgFill} />
+        {/* Tilted White Chisel-Tip Marker */}
+        <g transform="translate(310, 198) rotate(37)">
+          <rect x="-28" y="-122" width="56" height="152" rx="24" fill={fgFill} />
+          <path d="M -25 38 L 25 38 L 16 65 L -16 65 Z" fill={fgFill} />
+          <path d="M -11 73 L 11 73 L 11 106 L -11 94 Z" fill={fgFill} />
         </g>
       </g>
     </svg>
@@ -92,12 +95,7 @@ export function InkOverLockup({
 }: InkOverLockupProps) {
   return (
     <span className="inline-flex items-center gap-2 select-none shrink-0">
-      <img
-        src="/icon-192.png"
-        alt=""
-        aria-hidden="true"
-        className={`${iconClassName} shrink-0 rounded-[22%] shadow-xs`}
-      />
+      <InkOverIcon className={`${iconClassName} shrink-0 drop-shadow-xs`} variant="brand" />
       {showWordmark && (
         <span className="inline-flex items-baseline font-bold tracking-[-0.03em] text-[17px] leading-none text-[#142033] dark:text-white">
           {/* Stylized marker "i" matching the logo sheet */}
@@ -107,9 +105,7 @@ export function InkOverLockup({
               className="w-[11px] h-[18px] overflow-visible"
               aria-hidden="true"
             >
-              {/* Cobalt blue tittle dot */}
               <circle cx="10.8" cy="4.2" r="2.7" fill="#155DFC" />
-              {/* Tilted mini marker pen stem */}
               <g transform="translate(8.4, 15.6) rotate(16)">
                 <rect
                   x="-2.4"

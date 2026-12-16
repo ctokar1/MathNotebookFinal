@@ -32,6 +32,7 @@ import {
   Pen,
   Plus,
   Presentation,
+  Radio,
   Redo2,
   Ruler,
   Save,
@@ -44,6 +45,7 @@ import {
   Type,
   Underline,
   Undo2,
+  Users,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -84,6 +86,8 @@ import type {
   FontFamilyOption,
   InputGestureSettings,
   LibraryDeckMeta,
+  LiveClassSession,
+  LiveParticipant,
   PenType,
   PlottedPoint,
   ShapeElement,
@@ -103,6 +107,18 @@ import { WebAnnotatorOverlay } from './components/WebAnnotatorOverlay';
 import { LibraryModal } from './components/LibraryModal';
 import { InsertMediaModal, type InsertTab } from './components/InsertMediaModal';
 import { InkOverLockup } from './components/InkOverLogo';
+import { LiveBroadcastModal } from './components/LiveBroadcastModal';
+import { StudentJoinModal, type JoinedStudentConnection } from './components/StudentJoinModal';
+import { StudentLiveViewer } from './components/StudentLiveViewer';
+import {
+  ensureTeacherClassCode,
+  normalizeClassCode,
+  startLiveBroadcast,
+  stopLiveBroadcast,
+  subscribeLiveParticipants,
+  syncLiveActiveSlide,
+  syncLiveSlideMeta,
+} from './lib/liveClassService';
 
 const LOCAL_STORAGE_KEY = 'inkover_local_deck_v1';
 const LEGACY_LOCAL_STORAGE_KEY = 'axiomboard_local_deck_v1';
@@ -309,6 +325,26 @@ export default function App() {
   const [libraryLoading, setLibraryLoading] = useState(false);
   const [syncStatus, setSyncStatus] = useState<'local' | 'saving' | 'saved' | 'error'>('local');
 
+  // Live Classroom Broadcast (Teacher-Paced Screen Sync) & Student Join Portal
+  const [teacherClassCode, setTeacherClassCode] = useState<string | null>(null);
+  const [classCodeLoading, setClassCodeLoading] = useState(false);
+  const [isLive, setIsLive] = useState(false);
+  const [liveBusy, setLiveBusy] = useState(false);
+  const [liveSession, setLiveSession] = useState<LiveClassSession | null>(null);
+  const [liveParticipants, setLiveParticipants] = useState<LiveParticipant[]>([]);
+  const [showLiveModal, setShowLiveModal] = useState(false);
+  const [showStudentJoinModal, setShowStudentJoinModal] = useState(false);
+  const [initialJoinCode, setInitialJoinCode] = useState('');
+  const [studentConnection, setStudentConnection] = useState<JoinedStudentConnection | null>(null);
+
+  const lastSyncedDeckMetaRef = useRef<{
+    deckId: string;
+    slideCount: number;
+    slideIdx: number;
+    title: string;
+  } | null>(null);
+  const lastSyncedSlideRef = useRef<Slide | null>(null);
+
   const autoSaveTimerRef = useRef<number | null>(null);
   const isDirtyRef = useRef(false);
   const mainRef = useRef<HTMLElement | null>(null);
@@ -335,12 +371,16 @@ export default function App() {
     }, 3200);
   }, []);
 
-  // Test Firestore connection on boot + check ?share=<linkId>
+  // Test Firestore connection on boot + check ?share=<linkId> or ?join=<classCode>
   useEffect(() => {
     testConnection();
     const params = new URLSearchParams(window.location.search);
     const shareId = params.get('share');
-    if (shareId) {
+    const joinCode = params.get('join');
+    if (joinCode) {
+      setInitialJoinCode(normalizeClassCode(joinCode));
+      setShowStudentJoinModal(true);
+    } else if (shareId) {
       loadDeckFromCloud('cloud_links', shareId)
         .then((loaded) => {
           setDeck(loaded);
@@ -377,13 +417,22 @@ export default function App() {
       if (u) {
         try {
           await ensureTeacherProfile(u);
+          setClassCodeLoading(true);
+          const code = await ensureTeacherClassCode(u);
+          setTeacherClassCode(code);
+          setClassCodeLoading(false);
           await refreshLibraries(u);
         } catch (err) {
+          setClassCodeLoading(false);
           console.error('Teacher profile / library init failed:', err);
         }
       } else {
         setSharedDecks([]);
         setPersonalDecks([]);
+        setTeacherClassCode(null);
+        setIsLive(false);
+        setLiveSession(null);
+        setLiveParticipants([]);
       }
     });
     return unsub;
@@ -460,6 +509,71 @@ export default function App() {
   }, [deck, authReady, user, refreshLibraries]);
 
   const currentSlide = deck.slides[Math.min(currentSlideIdx, deck.slides.length - 1)];
+
+  // Subscribe to connected students while Teacher Live Broadcast is active
+  useEffect(() => {
+    if (!isLive || !teacherClassCode) {
+      setLiveParticipants([]);
+      return;
+    }
+    const unsub = subscribeLiveParticipants(
+      teacherClassCode,
+      (list) => setLiveParticipants(list),
+      (err) => console.error('Live participants listener error:', err),
+    );
+    return unsub;
+  }, [isLive, teacherClassCode]);
+
+  // Real-time Teacher-Paced Mode: sync slide navigation, added slides, or switched decks immediately
+  useEffect(() => {
+    if (!isLive || !teacherClassCode || !user) return;
+    const prev = lastSyncedDeckMetaRef.current;
+    if (
+      !prev ||
+      prev.deckId !== deck.id ||
+      prev.slideCount !== deck.slides.length
+    ) {
+      lastSyncedDeckMetaRef.current = {
+        deckId: deck.id,
+        slideCount: deck.slides.length,
+        slideIdx: currentSlideIdx,
+        title: deck.title,
+      };
+      lastSyncedSlideRef.current = currentSlide;
+      startLiveBroadcast(user, teacherClassCode, deck, currentSlideIdx)
+        .then((session) => setLiveSession(session))
+        .catch((err) => console.error('Live deck sync failed:', err));
+      return;
+    }
+
+    if (prev.slideIdx !== currentSlideIdx || prev.title !== deck.title) {
+      lastSyncedDeckMetaRef.current = {
+        deckId: deck.id,
+        slideCount: deck.slides.length,
+        slideIdx: currentSlideIdx,
+        title: deck.title,
+      };
+      lastSyncedSlideRef.current = currentSlide;
+      syncLiveSlideMeta(teacherClassCode, deck, currentSlideIdx).catch((err) =>
+        console.error('Live slide switch sync failed:', err),
+      );
+    }
+  }, [isLive, teacherClassCode, user, deck, currentSlideIdx, currentSlide]);
+
+  // Real-time Teacher-Paced Mode: debounce live stroke, annotation, reveal, and shade updates on active slide
+  useEffect(() => {
+    if (!isLive || !teacherClassCode || !currentSlide) return;
+    if (lastSyncedSlideRef.current === currentSlide) return;
+    const slideSnapshot = currentSlide;
+    const orderSnapshot = currentSlideIdx;
+    const timer = window.setTimeout(() => {
+      lastSyncedSlideRef.current = slideSnapshot;
+      syncLiveActiveSlide(teacherClassCode, slideSnapshot, orderSnapshot).catch((err) =>
+        console.error('Live active slide sync failed:', err),
+      );
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [isLive, teacherClassCode, currentSlide, currentSlideIdx]);
 
   useEffect(() => {
     setSelectedStrokeIds([]);
@@ -725,13 +839,54 @@ export default function App() {
     setShowSymbolPopover(false);
   };
 
-  // Teacher Google Sign-In
-  const handleSignIn = async () => {
+  // Teacher / Student Google Sign-In
+  const handleSignIn = async (): Promise<User | null> => {
     try {
-      await signInWithGoogle();
+      const cred = await signInWithGoogle();
       showToast('Signed in with Google');
+      return cred.user;
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Sign-in cancelled.');
+      return null;
+    }
+  };
+
+  const handleStartLiveBroadcast = async () => {
+    if (!user || !teacherClassCode) return;
+    setLiveBusy(true);
+    try {
+      const session = await startLiveBroadcast(user, teacherClassCode, deck, currentSlideIdx);
+      lastSyncedDeckMetaRef.current = {
+        deckId: deck.id,
+        slideCount: deck.slides.length,
+        slideIdx: currentSlideIdx,
+        title: deck.title,
+      };
+      lastSyncedSlideRef.current = currentSlide;
+      setLiveSession(session);
+      setIsLive(true);
+      showToast(`Live Class started · Class ID: ${teacherClassCode}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not start live broadcast.');
+    } finally {
+      setLiveBusy(false);
+    }
+  };
+
+  const handleStopLiveBroadcast = async () => {
+    if (!teacherClassCode) return;
+    setLiveBusy(true);
+    try {
+      await stopLiveBroadcast(teacherClassCode);
+      setIsLive(false);
+      setLiveSession((prev) => (prev ? { ...prev, isActive: false } : null));
+      lastSyncedDeckMetaRef.current = null;
+      lastSyncedSlideRef.current = null;
+      showToast('Live broadcast ended.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not stop live broadcast.');
+    } finally {
+      setLiveBusy(false);
     }
   };
 
@@ -906,6 +1061,24 @@ export default function App() {
   };
 
   const isReadOnlyLink = deck.origin === 'cloud-link';
+
+  if (studentConnection) {
+    return (
+      <StudentLiveViewer
+        connection={studentConnection}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onLeave={() => {
+          setStudentConnection(null);
+          const url = new URL(window.location.href);
+          if (url.searchParams.has('join')) {
+            url.searchParams.delete('join');
+            window.history.replaceState({}, '', url.toString());
+          }
+        }}
+      />
+    );
+  }
 
   return (
     <div className="h-screen w-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 overflow-hidden transition-colors">
@@ -1486,6 +1659,47 @@ export default function App() {
                 <span className="hidden lg:inline">Sign In</span>
               </button>
             )}
+
+            {/* Student Portal: Join Class */}
+            <button
+              type="button"
+              onClick={() => {
+                closeAllToolMenus();
+                setInitialJoinCode('');
+                setShowStudentJoinModal(true);
+              }}
+              className="h-8 px-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-xs font-medium text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              title="Join a Teacher's Live Class with Class ID"
+            >
+              <Users className="w-3.5 h-3.5 text-[#155DFC] dark:text-blue-400" />
+              <span className="hidden sm:inline">Join Class</span>
+            </button>
+
+            {/* Teacher Live Broadcast CTA / Status */}
+            <button
+              type="button"
+              onClick={() => {
+                closeAllToolMenus();
+                setShowLiveModal(true);
+              }}
+              className={`h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                isLive
+                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs'
+                  : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100'
+              }`}
+              title={
+                isLive && teacherClassCode
+                  ? `Broadcasting Live · Class ID ${teacherClassCode}`
+                  : 'Go Live & Share Permanent Class ID'
+              }
+            >
+              <Radio className={`w-3.5 h-3.5 ${isLive ? 'animate-pulse text-white' : 'text-[#155DFC] dark:text-blue-400'}`} />
+              <span>
+                {isLive && teacherClassCode
+                  ? `Live · ${teacherClassCode}${liveParticipants.length > 0 ? ` (${liveParticipants.length})` : ''}`
+                  : 'Go Live'}
+              </span>
+            </button>
 
             {/* Primary Present CTA */}
             <button
@@ -2513,6 +2727,23 @@ export default function App() {
                 {theme === 'dark' ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
               </button>
 
+              <button
+                type="button"
+                onClick={() => {
+                  closeAllToolMenus();
+                  setShowLiveModal(true);
+                }}
+                className={`px-2.5 py-2 rounded-xl text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                  isLive ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'hover:bg-slate-800 text-slate-100'
+                }`}
+                title="Live Class ID & QR Code"
+              >
+                <Radio className={`w-4.5 h-4.5 ${isLive ? 'animate-pulse' : ''}`} />
+                <span className="hidden md:inline">
+                  {isLive && teacherClassCode ? teacherClassCode : 'Live'}
+                </span>
+              </button>
+
               <div className="h-6 w-[1px] bg-slate-700 mx-0.5 shrink-0" />
 
               <button
@@ -3042,6 +3273,43 @@ export default function App() {
           initialTab={insertModalTab}
           onClose={() => setInsertModalTab(null)}
           onInsertElement={insertBoardElement}
+        />
+      )}
+
+      {/* Teacher Live Classroom Broadcast Modal */}
+      {showLiveModal && (
+        <LiveBroadcastModal
+          user={user}
+          classCode={teacherClassCode}
+          classCodeLoading={classCodeLoading}
+          isLive={isLive}
+          liveSession={liveSession}
+          participants={liveParticipants}
+          deckTitle={deck.title}
+          slideCount={deck.slides.length}
+          busy={liveBusy}
+          onClose={() => setShowLiveModal(false)}
+          onSignIn={handleSignIn}
+          onStartLive={handleStartLiveBroadcast}
+          onStopLive={handleStopLiveBroadcast}
+          onEnterPresentMode={() => {
+            setPresentMode(true);
+            setSelectedElementId(null);
+          }}
+        />
+      )}
+
+      {/* Student Join Portal Modal */}
+      {showStudentJoinModal && (
+        <StudentJoinModal
+          user={user}
+          initialClassCode={initialJoinCode}
+          onClose={() => setShowStudentJoinModal(false)}
+          onSignInGoogle={handleSignIn}
+          onConnected={(conn) => {
+            setShowStudentJoinModal(false);
+            setStudentConnection(conn);
+          }}
         />
       )}
 

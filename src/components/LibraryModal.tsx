@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import type { Deck, LibraryDeckMeta } from '../types/board';
+import { InkOverIcon } from './InkOverLogo';
 
 interface LibraryModalProps {
   user: User | null;
@@ -90,12 +91,7 @@ export function LibraryModal({
         {/* Header */}
         <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <img
-              src="/icon-192.png"
-              alt=""
-              aria-hidden="true"
-              className="w-9 h-9 rounded-[22%] shadow-xs shrink-0"
-            />
+            <InkOverIcon className="w-9 h-9 shrink-0" />
             <div>
               <h2 className="text-lg font-semibold text-[#142033] dark:text-slate-100">
                 InkOver Presentation Library &amp; Export

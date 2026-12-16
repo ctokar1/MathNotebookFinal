@@ -29,6 +29,12 @@
           "type": "string",
           "enum": ["teacher"]
         },
+        "classCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9]+$"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -252,6 +258,106 @@
         }
       },
       "required": ["id", "authorUid", "authorName", "title", "subject", "gradeLevel", "slideCount", "createdAt"]
+    },
+    "LiveClass": {
+      "title": "LiveClass",
+      "description": "Teacher's permanent live classroom session keyed by Class ID for real-time Teacher-Paced screen sync.",
+      "type": "object",
+      "properties": {
+        "classCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "hostUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "deckId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "deckTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "pacingMode": {
+          "type": "string",
+          "enum": ["teacher"]
+        },
+        "activeSlideIndex": {
+          "type": "integer"
+        },
+        "activeSlideId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "slideCount": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["classCode", "hostUid", "hostName", "deckId", "deckTitle", "isActive", "pacingMode", "activeSlideIndex", "activeSlideId", "slideCount", "createdAt", "updatedAt"]
+    },
+    "LiveParticipant": {
+      "title": "LiveParticipant",
+      "description": "Student participant connected to a teacher's live classroom via Google account or guest name.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "authType": {
+          "type": "string",
+          "enum": ["guest", "google"]
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastSeenAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "displayName", "authType", "joinedAt", "lastSeenAt"]
     }
   },
   "firestore": {
@@ -282,6 +388,18 @@
     "/cloud_links/{linkId}/slides/{slideId}": {
       "schema": { "$ref": "#/entities/DeckSlide" },
       "description": "Slide snapshots belonging to a shareable cloud link."
+    },
+    "/live_classes/{classCode}": {
+      "schema": { "$ref": "#/entities/LiveClass" },
+      "description": "Permanent live classroom rooms indexed by teacher Class ID."
+    },
+    "/live_classes/{classCode}/slides/{slideId}": {
+      "schema": { "$ref": "#/entities/DeckSlide" },
+      "description": "Live slide state broadcasted by the host teacher in real time."
+    },
+    "/live_classes/{classCode}/participants/{participantId}": {
+      "schema": { "$ref": "#/entities/LiveParticipant" },
+      "description": "Connected students participating in the live classroom."
     }
   }
 }

@@ -11,6 +11,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidClassCode(code) {
+      return code is string && code.size() >= 6 && code.size() <= 12 && code.matches('^[A-Z0-9]+$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -40,13 +44,14 @@ service cloud.firestore {
 
     function isValidUserProfile(data) {
       return data.keys().hasAll(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'role', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'role', 'classCode', 'createdAt', 'updatedAt']) &&
         isValidId(data.uid) &&
         data.uid == request.auth.uid &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
         data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
         (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500)) &&
         data.role == 'teacher' &&
+        (!('classCode' in data) || isValidClassCode(data.classCode)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -116,6 +121,36 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidLiveClass(data) {
+      return data.keys().hasAll(['classCode', 'hostUid', 'hostName', 'deckId', 'deckTitle', 'isActive', 'pacingMode', 'activeSlideIndex', 'activeSlideId', 'slideCount', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['classCode', 'hostUid', 'hostName', 'deckId', 'deckTitle', 'isActive', 'pacingMode', 'activeSlideIndex', 'activeSlideId', 'slideCount', 'createdAt', 'updatedAt']) &&
+        isValidClassCode(data.classCode) &&
+        isValidId(data.hostUid) &&
+        data.hostUid == request.auth.uid &&
+        data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 120 &&
+        isValidId(data.deckId) &&
+        data.deckTitle is string && data.deckTitle.size() >= 1 && data.deckTitle.size() <= 160 &&
+        data.isActive is bool &&
+        data.pacingMode == 'teacher' &&
+        data.activeSlideIndex is int && data.activeSlideIndex >= 0 && data.activeSlideIndex <= 200 &&
+        isValidId(data.activeSlideId) &&
+        data.slideCount is int && data.slideCount >= 1 && data.slideCount <= 200 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLiveParticipant(data) {
+      return data.keys().hasAll(['id', 'displayName', 'authType', 'joinedAt', 'lastSeenAt']) &&
+        data.keys().hasOnly(['id', 'displayName', 'authType', 'uid', 'joinedAt', 'lastSeenAt']) &&
+        isValidId(data.id) &&
+        data.id.size() >= 8 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+        data.authType in ['guest', 'google'] &&
+        ((data.authType == 'guest' && !('uid' in data)) || (data.authType == 'google' && isVerifiedUser() && 'uid' in data && data.uid == request.auth.uid)) &&
+        data.joinedAt is timestamp &&
+        data.lastSeenAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     // 1. Private Teacher Profiles (PII Isolated)
@@ -134,9 +169,10 @@ service cloud.firestore {
         isValidUserProfile(incoming()) &&
         incoming().uid == existing().uid &&
         incoming().role == existing().role &&
+        (!('classCode' in existing()) || incoming().classCode == existing().classCode) &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'classCode', 'updatedAt']);
       allow delete: if false;
     }
 
@@ -279,6 +315,91 @@ service cloud.firestore {
           isValidId(linkId) &&
           isValidId(slideId) &&
           get(/databases/$(database)/documents/cloud_links/$(linkId)).data.authorUid == request.auth.uid;
+      }
+    }
+
+    // 5. Permanent Live Classrooms (Teacher-Paced Screen Sync + Student Join)
+    match /live_classes/{classCode} {
+      allow get: if isValidClassCode(classCode);
+      allow list: if isVerifiedUser() && resource.data.hostUid == request.auth.uid;
+      allow create: if isVerifiedUser() &&
+        isValidClassCode(classCode) &&
+        isValidLiveClass(incoming()) &&
+        incoming().classCode == classCode &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidClassCode(classCode) &&
+        isValidLiveClass(incoming()) &&
+        existing().hostUid == request.auth.uid &&
+        incoming().classCode == existing().classCode &&
+        incoming().hostUid == existing().hostUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['hostName', 'deckId', 'deckTitle', 'isActive', 'pacingMode', 'activeSlideIndex', 'activeSlideId', 'slideCount', 'updatedAt']);
+      allow delete: if false;
+
+      match /slides/{slideId} {
+        allow get: if isValidClassCode(classCode) &&
+          isValidId(slideId) &&
+          (get(/databases/$(database)/documents/live_classes/$(classCode)).data.isActive == true ||
+            (isVerifiedUser() && get(/databases/$(database)/documents/live_classes/$(classCode)).data.hostUid == request.auth.uid));
+        allow list: if isValidClassCode(classCode) &&
+          isVerifiedUser() &&
+          get(/databases/$(database)/documents/live_classes/$(classCode)).data.hostUid == request.auth.uid;
+        allow create: if isVerifiedUser() &&
+          isValidClassCode(classCode) &&
+          isValidId(slideId) &&
+          isValidDeckSlide(incoming()) &&
+          incoming().id == slideId &&
+          incoming().updatedAt == request.time &&
+          get(/databases/$(database)/documents/live_classes/$(classCode)).data.hostUid == request.auth.uid;
+        allow update: if isVerifiedUser() &&
+          isValidClassCode(classCode) &&
+          isValidId(slideId) &&
+          isValidDeckSlide(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['order', 'title', 'backgroundType', 'backgroundColor', 'backgroundAsset', 'canvasHeight', 'strokes', 'elements', 'curtain', 'updatedAt']) &&
+          get(/databases/$(database)/documents/live_classes/$(classCode)).data.hostUid == request.auth.uid;
+        allow delete: if isVerifiedUser() &&
+          isValidClassCode(classCode) &&
+          isValidId(slideId) &&
+          get(/databases/$(database)/documents/live_classes/$(classCode)).data.hostUid == request.auth.uid;
+      }
+
+      match /participants/{participantId} {
+        allow get: if isValidClassCode(classCode) &&
+          isValidId(participantId) &&
+          participantId.size() >= 8 &&
+          isVerifiedUser() &&
+          get(/databases/$(database)/documents/live_classes/$(classCode)).data.hostUid == request.auth.uid;
+        allow list: if isValidClassCode(classCode) &&
+          isVerifiedUser() &&
+          get(/databases/$(database)/documents/live_classes/$(classCode)).data.hostUid == request.auth.uid;
+        allow create: if isValidClassCode(classCode) &&
+          isValidId(participantId) &&
+          participantId.size() >= 8 &&
+          isValidLiveParticipant(incoming()) &&
+          incoming().id == participantId &&
+          incoming().joinedAt == request.time &&
+          incoming().lastSeenAt == request.time &&
+          get(/databases/$(database)/documents/live_classes/$(classCode)).data.isActive == true;
+        allow update: if isValidClassCode(classCode) &&
+          isValidId(participantId) &&
+          participantId.size() >= 8 &&
+          isValidLiveParticipant(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().authType == existing().authType &&
+          (!('uid' in existing()) || incoming().uid == existing().uid) &&
+          incoming().joinedAt == request.time &&
+          incoming().lastSeenAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'joinedAt', 'lastSeenAt']) &&
+          get(/databases/$(database)/documents/live_classes/$(classCode)).data.isActive == true;
+        allow delete: if isVerifiedUser() &&
+          isValidClassCode(classCode) &&
+          isValidId(participantId) &&
+          get(/databases/$(database)/documents/live_classes/$(classCode)).data.hostUid == request.auth.uid;
       }
     }
   }
