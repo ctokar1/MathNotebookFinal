@@ -4,7 +4,10 @@ import {
   Eraser,
   GripHorizontal,
   Lock,
+  MousePointerClick,
   Move,
+  PanelLeft,
+  PanelRight,
   Pencil,
   Plus,
   RotateCw,
@@ -27,6 +30,8 @@ import type {
 import {
   createId,
   detectClosedLoop,
+  doesBoxOverlapPolygon,
+  doesStrokeIntersectPolygon,
   getStrokeBounds,
   getTextFontCss,
   isPointInPolygon,
@@ -68,6 +73,9 @@ interface WhiteboardCanvasProps {
   selectedStrokeIds?: string[];
   onSelectStrokes?: (ids: string[]) => void;
   darkMode?: boolean;
+  onWebframeDragMove?: (clientX: number | null) => void;
+  onWebframeDropToMargin?: (elId: string, url: string, title: string, clientX: number) => boolean;
+  onDockWebframeToSide?: (elId: string, url: string, title: string, side: 'left' | 'right') => void;
 }
 
 interface ActiveStroke {
@@ -320,6 +328,9 @@ export function WhiteboardCanvas({
   selectedStrokeIds = [],
   onSelectStrokes,
   darkMode = false,
+  onWebframeDragMove,
+  onWebframeDropToMargin,
+  onDockWebframeToSide,
 }: WhiteboardCanvasProps) {
   const pageHeight = slide.canvasHeight || DEFAULT_PAGE_HEIGHT;
   const usesThemeDefault =
@@ -346,6 +357,10 @@ export function WhiteboardCanvas({
   latestSlideRef.current = slide;
   const onChangeSlideRef = useRef(onChangeSlide);
   onChangeSlideRef.current = onChangeSlide;
+  const onWebframeDragMoveRef = useRef(onWebframeDragMove);
+  onWebframeDragMoveRef.current = onWebframeDragMove;
+  const onWebframeDropToMarginRef = useRef(onWebframeDropToMargin);
+  onWebframeDropToMarginRef.current = onWebframeDropToMargin;
 
   const activeStrokesRef = useRef<Map<number, ActiveStroke>>(new Map());
   const eraserPathRef = useRef<Map<number, StrokePoint[]>>(new Map());
@@ -361,6 +376,8 @@ export function WhiteboardCanvas({
   const laserStrokesRef = useRef<Stroke[]>([]);
   const [circleCandidate, setCircleCandidate] = useState<CircleEraseCandidate | null>(null);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
+  const [interactiveWebframeId, setInteractiveWebframeId] = useState<string | null>(null);
+  const [draggingWebframeId, setDraggingWebframeId] = useState<string | null>(null);
   const hasPushedTextUndoRef = useRef<string | null>(null);
   const [spacePressed, setSpacePressed] = useState(false);
   const hasAutoFitRef = useRef(false);
@@ -415,7 +432,9 @@ export function WhiteboardCanvas({
 
       let y = next.y;
       if (scaledH + topPad + bottomPad <= ch) {
-        y = Math.max(16, (ch - scaledH) / 2);
+        const minY = -Math.round(scaledH * 0.35);
+        const maxY = Math.max(topPad, ch - scaledH - topPad);
+        y = Math.max(minY, Math.min(maxY, y));
       } else {
         const minY = ch - scaledH - bottomPad;
         const maxY = topPad;
@@ -424,7 +443,9 @@ export function WhiteboardCanvas({
 
       let x = next.x;
       if (scaledW + 48 <= cw) {
-        x = (cw - scaledW) / 2;
+        const minX = -Math.round(scaledW * 0.45);
+        const maxX = Math.max(24, cw - scaledW - 24);
+        x = Math.max(minX, Math.min(maxX, x));
       } else {
         const minX = cw - scaledW - 32;
         const maxX = 32;
@@ -619,6 +640,19 @@ export function WhiteboardCanvas({
 
       activeStrokesRef.current.forEach((active) => {
         if (active.isPalmErase) {
+          if (active.points.length >= 4) {
+            inkCtx.save();
+            inkCtx.strokeStyle = 'rgba(220, 38, 38, 0.72)';
+            inkCtx.lineWidth = 2 / viewport.scale;
+            inkCtx.setLineDash([6 / viewport.scale, 5 / viewport.scale]);
+            inkCtx.beginPath();
+            active.points.forEach((p, idx) => {
+              if (idx === 0) inkCtx.moveTo(p.x, p.y);
+              else inkCtx.lineTo(p.x, p.y);
+            });
+            inkCtx.stroke();
+            inkCtx.restore();
+          }
           const last = active.points[active.points.length - 1];
           if (last) {
             inkCtx.save();
@@ -1099,19 +1133,36 @@ export function WhiteboardCanvas({
     [slide.strokes],
   );
 
-  // Partial stroke eraser: removes only segments inside radius, preserving surrounding ink
-  const eraseAtWorldPoint = useCallback(
-    (wx: number, wy: number, radius: number) => {
+  // Partial stroke eraser: interpolates along fast drags and removes only segments inside radius
+  const eraseAlongWorldSegment = useCallback(
+    (ax: number, ay: number, bx: number, by: number, radius: number) => {
+      const dist = Math.hypot(bx - ax, by - ay);
+      const stepSize = Math.max(4, radius * 0.55);
+      const steps = Math.min(28, Math.max(1, Math.ceil(dist / stepSize)));
+
       let anyChanged = false;
       onChangeSlide((prev) => {
-        const nextStrokes: Stroke[] = [];
-        for (const s of prev.strokes) {
-          const res = splitStrokeByEraser(s, wx, wy, radius);
-          if (res.changed) anyChanged = true;
-          nextStrokes.push(...res.strokes);
+        let workingStrokes = prev.strokes;
+        let segmentChanged = false;
+        for (let step = 1; step <= steps; step++) {
+          const t = steps === 1 ? 1 : step / steps;
+          const sx = ax + (bx - ax) * t;
+          const sy = ay + (by - ay) * t;
+          const nextStrokes: Stroke[] = [];
+          let passChanged = false;
+          for (const s of workingStrokes) {
+            const res = splitStrokeByEraser(s, sx, sy, radius);
+            if (res.changed) passChanged = true;
+            nextStrokes.push(...res.strokes);
+          }
+          if (passChanged) {
+            workingStrokes = nextStrokes;
+            segmentChanged = true;
+          }
         }
-        if (!anyChanged) return prev;
-        return { ...prev, strokes: nextStrokes };
+        if (!segmentChanged) return prev;
+        anyChanged = true;
+        return { ...prev, strokes: workingStrokes };
       }, !hasPushedEraseUndoRef.current);
       if (anyChanged) {
         hasPushedEraseUndoRef.current = true;
@@ -1120,18 +1171,32 @@ export function WhiteboardCanvas({
     [onChangeSlide],
   );
 
+  const eraseAtWorldPoint = useCallback(
+    (wx: number, wy: number, radius: number) => {
+      eraseAlongWorldSegment(wx, wy, wx, wy, radius);
+    },
+    [eraseAlongWorldSegment],
+  );
+
   const executeCircleErase = useCallback(
     (cand: CircleEraseCandidate) => {
       const strokeSet = new Set(cand.strokeIds);
       const elSet = new Set(cand.elementIds);
-      onChangeSlide(
-        (prev) => ({
+      onChangeSlide((prev) => {
+        const nextStrokes = prev.strokes.filter((s) => !strokeSet.has(s.id));
+        const nextElements = prev.elements.filter((el) => el.locked || !elSet.has(el.id));
+        if (
+          nextStrokes.length === prev.strokes.length &&
+          nextElements.length === prev.elements.length
+        ) {
+          return prev;
+        }
+        return {
           ...prev,
-          strokes: prev.strokes.filter((s) => !strokeSet.has(s.id)),
-          elements: prev.elements.filter((el) => el.locked || !elSet.has(el.id)),
-        }),
-        true,
-      );
+          strokes: nextStrokes,
+          elements: nextElements,
+        };
+      }, true);
       setCircleCandidate(null);
     },
     [onChangeSlide],
@@ -1162,7 +1227,11 @@ export function WhiteboardCanvas({
 
     const worldPt = screenToWorld(e.clientX, e.clientY, true);
 
-    if (circleCandidate && isPointInPolygon(worldPt, circleCandidate.polygon)) {
+    if (
+      circleCandidate &&
+      (isPointInPolygon(worldPt, circleCandidate.polygon) ||
+        pointDistance(worldPt, circleCandidate.centroid) <= Math.max(48 / viewport.scale, 36))
+    ) {
       executeCircleErase(circleCandidate);
       return;
     } else if (circleCandidate) {
@@ -1381,12 +1450,22 @@ export function WhiteboardCanvas({
       const wPt = screenToWorld(e.clientX, e.clientY, false);
 
       if (d.mode === 'move') {
-        const nextDx = clampDelta(wPt.x - d.startWorldX, d.minDx, d.maxDx);
-        const nextDy = clampDelta(wPt.y - d.startWorldY, d.minDy, d.maxDy);
+        const movedEl = latestSlideRef.current.elements.find((item) => item.id === d.id);
+        const isWebframe = movedEl?.kind === 'webframe';
+        const nextDx = isWebframe
+          ? wPt.x - d.startWorldX
+          : clampDelta(wPt.x - d.startWorldX, d.minDx, d.maxDx);
+        const nextDy = isWebframe
+          ? wPt.y - d.startWorldY
+          : clampDelta(wPt.y - d.startWorldY, d.minDy, d.maxDy);
         d.currentDx = nextDx;
         d.currentDy = nextDy;
         if (Math.abs(nextDx) > 1 || Math.abs(nextDy) > 1) d.moved = true;
         pushVelocitySample(d.velSamples, wPt.x, wPt.y, performance.now());
+
+        if (isWebframe) {
+          onWebframeDragMoveRef.current?.(e.clientX);
+        }
 
         if (dragRafRef.current === null) {
           dragRafRef.current = requestAnimationFrame(() => {
@@ -1574,7 +1653,13 @@ export function WhiteboardCanvas({
 
     if (active.isPalmErase) {
       eraserPathRef.current.get(e.pointerId)?.push(pt);
-      eraseAtWorldPoint(worldPt.x, worldPt.y, active.width);
+      eraseAlongWorldSegment(
+        last?.x ?? worldPt.x,
+        last?.y ?? worldPt.y,
+        worldPt.x,
+        worldPt.y,
+        active.width,
+      );
     }
 
     redrawCanvas();
@@ -1624,31 +1709,45 @@ export function WhiteboardCanvas({
       const d = dragElRef.current;
       dragElRef.current = null;
       hasPushedDragUndoRef.current = false;
+      setDraggingWebframeId(null);
+      onWebframeDragMoveRef.current?.(null);
+
       if (d.mode === 'move') {
-        const now = performance.now();
-        const { vx, vy } = e.type === 'pointercancel' ? { vx: 0, vy: 0 } : computeThrowVelocity(d.velSamples, now);
-        if (Math.hypot(vx, vy) >= THROW_MIN_SPEED) {
-          applyElementDomTransform(d.id, d.currentDx, d.currentDy, d.origRot);
-          startThrowLoop({
-            kind: 'element',
-            slideId: slide.id,
-            id: d.id,
-            origX: d.origX,
-            origY: d.origY,
-            origRot: d.origRot,
-            dx: d.currentDx,
-            dy: d.currentDy,
-            minDx: d.minDx,
-            maxDx: d.maxDx,
-            minDy: d.minDy,
-            maxDy: d.maxDy,
-            vx,
-            vy,
-            lastTime: now,
-          });
-        } else if (d.moved || Math.abs(d.currentDx) > 0.5 || Math.abs(d.currentDy) > 0.5) {
-          applyElementDomTransform(d.id, d.currentDx, d.currentDy, d.origRot);
-          commitElementMove(d.id, d.origX, d.origY, d.currentDx, d.currentDy);
+        const droppedEl = latestSlideRef.current.elements.find((item) => item.id === d.id);
+        if (
+          droppedEl?.kind === 'webframe' &&
+          e.type !== 'pointercancel' &&
+          onWebframeDropToMarginRef.current?.(droppedEl.id, droppedEl.url, droppedEl.title, e.clientX)
+        ) {
+          applyElementDomTransform(d.id, 0, 0, d.origRot);
+        } else {
+          const finalDx = clampDelta(d.currentDx, d.minDx, d.maxDx);
+          const finalDy = clampDelta(d.currentDy, d.minDy, d.maxDy);
+          const now = performance.now();
+          const { vx, vy } = e.type === 'pointercancel' ? { vx: 0, vy: 0 } : computeThrowVelocity(d.velSamples, now);
+          if (Math.hypot(vx, vy) >= THROW_MIN_SPEED) {
+            applyElementDomTransform(d.id, finalDx, finalDy, d.origRot);
+            startThrowLoop({
+              kind: 'element',
+              slideId: slide.id,
+              id: d.id,
+              origX: d.origX,
+              origY: d.origY,
+              origRot: d.origRot,
+              dx: finalDx,
+              dy: finalDy,
+              minDx: d.minDx,
+              maxDx: d.maxDx,
+              minDy: d.minDy,
+              maxDy: d.maxDy,
+              vx,
+              vy,
+              lastTime: now,
+            });
+          } else if (d.moved || Math.abs(finalDx) > 0.5 || Math.abs(finalDy) > 0.5) {
+            applyElementDomTransform(d.id, finalDx, finalDy, d.origRot);
+            commitElementMove(d.id, d.origX, d.origY, finalDx, finalDy);
+          }
         }
       }
     }
@@ -1778,21 +1877,22 @@ export function WhiteboardCanvas({
       const loopPts = active.isCircleLoop ? active.points : erasePath || [];
       const loopInfo = detectClosedLoop(loopPts);
       if (loopInfo.isClosed && (toolMode === 'eraser' || gestureSettings.circleToEraseEnabled)) {
-        const encircledStrokes = slide.strokes
-          .filter((s) => s.points.some((p) => isPointInPolygon(p, loopPts)))
+        const curSlide = latestSlideRef.current;
+        const poly = loopInfo.polygon.length >= 3 ? loopInfo.polygon : loopPts;
+        const encircledStrokes = curSlide.strokes
+          .filter((s) => doesStrokeIntersectPolygon(s.points, poly))
           .map((s) => s.id);
-        const encircledElements = slide.elements
-          .filter((el) => {
-            if (el.locked) return false;
-            const cx = el.kind === 'shape' && isLineShapeKind(el.shapeKind) ? el.x + el.w / 2 : el.x + el.w / 2;
-            const cy = el.kind === 'shape' && isLineShapeKind(el.shapeKind) ? el.y + el.h / 2 : el.y + el.h / 2;
-            return isPointInPolygon({ x: cx, y: cy }, loopPts);
-          })
+        const encircledElements = curSlide.elements
+          .filter(
+            (el) =>
+              !el.locked &&
+              doesBoxOverlapPolygon(el.x, el.y, el.w, el.h, poly, loopInfo.centroid),
+          )
           .map((el) => el.id);
 
         if (encircledStrokes.length + encircledElements.length > 0) {
           setCircleCandidate({
-            polygon: loopPts,
+            polygon: poly,
             centroid: loopInfo.centroid,
             strokeIds: encircledStrokes,
             elementIds: encircledElements,
@@ -2076,6 +2176,9 @@ export function WhiteboardCanvas({
                     }
 
                     hasPushedDragUndoRef.current = false;
+                    if (el.kind === 'webframe') {
+                      setDraggingWebframeId(el.id);
+                    }
                     try {
                       containerRef.current?.setPointerCapture(e.pointerId);
                     } catch {
@@ -2321,19 +2424,82 @@ export function WhiteboardCanvas({
               )}
 
               {el.kind === 'webframe' && (
-                <div className="w-full h-full rounded-xl overflow-hidden border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-sm flex flex-col">
-                  <div className="px-3 py-1.5 bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-100 flex items-center justify-between gap-2">
-                    <span className="truncate">{el.title}</span>
-                    <span className="text-[11px] font-mono-math text-slate-500 dark:text-slate-400 truncate max-w-[220px]">
-                      {el.url}
-                    </span>
+                <div className="relative w-full h-full rounded-xl overflow-hidden border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-md flex flex-col">
+                  <div
+                    className="px-2.5 py-1.5 bg-slate-900 text-white border-b border-slate-700 text-xs font-medium flex items-center justify-between gap-2 cursor-grab active:cursor-grabbing select-none"
+                    title="Grab and drag to Left or Right margin to dock InkOver as a split window"
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <GripHorizontal className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      <span className="truncate font-semibold">{el.title}</span>
+                      {!readOnly && (
+                        <span className="hidden sm:inline-block text-[10px] text-blue-300 bg-blue-950/80 border border-blue-700/60 rounded px-1.5 py-0.5 shrink-0">
+                          Drag to margin
+                        </span>
+                      )}
+                    </div>
+                    {!readOnly && (
+                      <div className="flex items-center gap-1 shrink-0" data-no-drag>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setInteractiveWebframeId((cur) => (cur === el.id ? null : el.id))
+                          }
+                          className={`px-1.5 py-0.5 rounded text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
+                            interactiveWebframeId === el.id
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                          }`}
+                          title={
+                            interactiveWebframeId === el.id
+                              ? 'Switch to Grab & Move mode'
+                              : 'Interact with embedded site inside slide'
+                          }
+                        >
+                          <MousePointerClick className="w-3 h-3" />
+                          <span>{interactiveWebframeId === el.id ? 'Active' : 'Interact'}</span>
+                        </button>
+                        {onDockWebframeToSide && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => onDockWebframeToSide(el.id, el.url, el.title, 'left')}
+                              className="p-1 bg-slate-800 hover:bg-[#155DFC] text-slate-200 hover:text-white rounded"
+                              title="Dock InkOver to Left Margin"
+                              aria-label="Dock InkOver to Left Margin"
+                            >
+                              <PanelLeft className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDockWebframeToSide(el.id, el.url, el.title, 'right')}
+                              className="p-1 bg-slate-800 hover:bg-[#155DFC] text-slate-200 hover:text-white rounded"
+                              title="Dock InkOver to Right Margin"
+                              aria-label="Dock InkOver to Right Margin"
+                            >
+                              <PanelRight className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
                   </div>
-                  <iframe
-                    src={el.url}
-                    title={el.title}
-                    className="flex-1 w-full border-0 bg-white"
-                    sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
-                  />
+                  <div className="relative flex-1 w-full bg-white">
+                    {(draggingWebframeId === el.id ||
+                      (!readOnly && interactiveWebframeId !== el.id)) && (
+                      <div className="absolute inset-0 z-10 bg-transparent" />
+                    )}
+                    <iframe
+                      src={el.url}
+                      title={el.title}
+                      className={`w-full h-full border-0 bg-white ${
+                        readOnly || (interactiveWebframeId === el.id && draggingWebframeId !== el.id)
+                          ? 'pointer-events-auto'
+                          : 'pointer-events-none'
+                      }`}
+                      sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+                    />
+                  </div>
                 </div>
               )}
 
@@ -2626,8 +2792,14 @@ export function WhiteboardCanvas({
           >
             <button
               type="button"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={() => executeCircleErase(circleCandidate)}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                executeCircleErase(circleCandidate);
+              }}
+              onClick={(e) => {
+                if (e.detail === 0) executeCircleErase(circleCandidate);
+              }}
               className="px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white text-sm font-semibold rounded-xl shadow-lg inline-flex items-center gap-2 whitespace-nowrap transition-transform active:scale-95"
             >
               <Eraser className="w-4 h-4" />
@@ -2635,8 +2807,14 @@ export function WhiteboardCanvas({
             </button>
               <button
                 type="button"
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={() => setCircleCandidate(null)}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  setCircleCandidate(null);
+                }}
+                onClick={(e) => {
+                  if (e.detail === 0) setCircleCandidate(null);
+                }}
                 className="p-2.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 rounded-xl shadow hover:bg-slate-50 dark:hover:bg-slate-700 text-sm"
                 title="Keep items"
               >

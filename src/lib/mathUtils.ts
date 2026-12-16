@@ -255,33 +255,100 @@ export function getStrokeBounds(points: { x: number; y: number }[]) {
   };
 }
 
+function segmentIntersectionPt(
+  a1: { x: number; y: number },
+  a2: { x: number; y: number },
+  b1: { x: number; y: number },
+  b2: { x: number; y: number },
+): { x: number; y: number } | null {
+  const dax = a2.x - a1.x;
+  const day = a2.y - a1.y;
+  const dbx = b2.x - b1.x;
+  const dby = b2.y - b1.y;
+  const denom = dax * dby - day * dbx;
+  if (Math.abs(denom) < 1e-6) return null;
+  const dx = b1.x - a1.x;
+  const dy = b1.y - a1.y;
+  const t = (dx * dby - dy * dbx) / denom;
+  const u = (dx * day - dy * dax) / denom;
+  if (t >= 0 && t <= 1 && u >= 0 && u <= 1) {
+    return { x: a1.x + t * dax, y: a1.y + t * day };
+  }
+  return null;
+}
+
 /**
- * Detects whether a freehand stroke forms a closed lasso/circle loop suitable for Circle-to-Erase.
+ * Detects whether a freehand stroke forms a closed or self-intersecting lasso/circle loop suitable for Circle-to-Erase.
  */
-export function detectClosedLoop(points: StrokePoint[]): {
+export function detectClosedLoop(points: { x: number; y: number }[]): {
   isClosed: boolean;
+  polygon: { x: number; y: number }[];
   centroid: { x: number; y: number };
   radius: number;
 } {
-  if (points.length < 10) {
-    return { isClosed: false, centroid: { x: 0, y: 0 }, radius: 0 };
+  if (points.length < 5) {
+    return { isClosed: false, polygon: [], centroid: { x: 0, y: 0 }, radius: 0 };
   }
-  const bounds = getStrokeBounds(points);
+
+  // Subsample evenly when very dense so self-intersection search stays instant (<0.2ms)
+  let pts = points;
+  if (pts.length > 90) {
+    const step = Math.ceil(pts.length / 90);
+    const sampled: { x: number; y: number }[] = [];
+    for (let i = 0; i < pts.length; i += step) sampled.push(pts[i]);
+    if (sampled[sampled.length - 1] !== pts[pts.length - 1]) {
+      sampled.push(pts[pts.length - 1]);
+    }
+    pts = sampled;
+  }
+
+  // 1. Check for self-intersecting closed sub-loop (catches overshot circles / tails cleanly)
+  let bestLoop: { x: number; y: number }[] | null = null;
+  let bestDiag = 0;
+  for (let i = 1; i < pts.length - 3; i++) {
+    for (let j = i + 3; j < pts.length; j++) {
+      const hit = segmentIntersectionPt(pts[i - 1], pts[i], pts[j - 1], pts[j]);
+      if (hit) {
+        const sub = [hit, ...pts.slice(i, j)];
+        if (sub.length >= 4) {
+          const b = getStrokeBounds(sub);
+          const d = Math.hypot(b.width, b.height);
+          if (d >= 26 && Math.min(b.width, b.height) >= 12 && d > bestDiag) {
+            bestDiag = d;
+            bestLoop = sub;
+          }
+        }
+      }
+    }
+  }
+
+  if (bestLoop) {
+    const b = getStrokeBounds(bestLoop);
+    return {
+      isClosed: true,
+      polygon: bestLoop,
+      centroid: { x: b.cx, y: b.cy },
+      radius: Math.max(b.width, b.height) / 2,
+    };
+  }
+
+  // 2. Fallback: near-closed / O-shaped / oval loop without crossing
+  const bounds = getStrokeBounds(pts);
   const diag = Math.hypot(bounds.width, bounds.height);
-  if (diag < 44) {
-    return { isClosed: false, centroid: { x: bounds.cx, y: bounds.cy }, radius: 0 };
+  if (diag < 26 || Math.min(bounds.width, bounds.height) < 12) {
+    return { isClosed: false, polygon: [], centroid: { x: bounds.cx, y: bounds.cy }, radius: 0 };
   }
 
   let totalPath = 0;
-  for (let i = 1; i < points.length; i++) {
-    totalPath += pointDistance(points[i - 1], points[i]);
+  for (let i = 1; i < pts.length; i++) {
+    totalPath += pointDistance(pts[i - 1], pts[i]);
   }
-  const startEndDist = pointDistance(points[0], points[points.length - 1]);
+  const startEndDist = pointDistance(pts[0], pts[pts.length - 1]);
 
-  // Closed loop if endpoints are reasonably close relative to loop size and path length is substantial
-  const isClosed = startEndDist <= Math.max(54, diag * 0.42) && totalPath >= diag * 1.9;
+  const isClosed = startEndDist <= Math.max(88, diag * 0.58) && totalPath >= diag * 1.42;
   return {
     isClosed,
+    polygon: isClosed ? pts : [],
     centroid: { x: bounds.cx, y: bounds.cy },
     radius: Math.max(bounds.width, bounds.height) / 2,
   };
@@ -291,6 +358,7 @@ export function isPointInPolygon(
   pt: { x: number; y: number },
   polygon: { x: number; y: number }[],
 ): boolean {
+  if (polygon.length < 3) return false;
   let inside = false;
   for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
     const xi = polygon[i].x;
@@ -302,6 +370,85 @@ export function isPointInPolygon(
     if (intersect) inside = !inside;
   }
   return inside;
+}
+
+export function doesStrokeIntersectPolygon(
+  strokePts: { x: number; y: number }[],
+  polygon: { x: number; y: number }[],
+): boolean {
+  if (strokePts.length === 0 || polygon.length < 3) return false;
+  const polyBounds = getStrokeBounds(polygon);
+  const strokeBounds = getStrokeBounds(strokePts);
+  if (
+    strokeBounds.maxX < polyBounds.minX ||
+    strokeBounds.minX > polyBounds.maxX ||
+    strokeBounds.maxY < polyBounds.minY ||
+    strokeBounds.minY > polyBounds.maxY
+  ) {
+    return false;
+  }
+
+  for (let i = 0; i < strokePts.length; i++) {
+    const curr = strokePts[i];
+    if (isPointInPolygon(curr, polygon)) return true;
+    if (i > 0) {
+      const prev = strokePts[i - 1];
+      const segLen = pointDistance(prev, curr);
+      if (segLen > 14) {
+        const steps = Math.min(24, Math.ceil(segLen / 14));
+        for (let s = 1; s < steps; s++) {
+          const t = s / steps;
+          if (
+            isPointInPolygon(
+              { x: prev.x + (curr.x - prev.x) * t, y: prev.y + (curr.y - prev.y) * t },
+              polygon,
+            )
+          ) {
+            return true;
+          }
+        }
+      }
+    }
+  }
+  return false;
+}
+
+export function doesBoxOverlapPolygon(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  polygon: { x: number; y: number }[],
+  centroid: { x: number; y: number },
+): boolean {
+  if (polygon.length < 3) return false;
+  const minX = Math.min(x, x + w);
+  const maxX = Math.max(x, x + w);
+  const minY = Math.min(y, y + h);
+  const maxY = Math.max(y, y + h);
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+
+  if (
+    isPointInPolygon({ x: cx, y: cy }, polygon) ||
+    isPointInPolygon({ x: minX, y: minY }, polygon) ||
+    isPointInPolygon({ x: maxX, y: minY }, polygon) ||
+    isPointInPolygon({ x: minX, y: maxY }, polygon) ||
+    isPointInPolygon({ x: maxX, y: maxY }, polygon)
+  ) {
+    return true;
+  }
+
+  // Also catch circling the interior of a large shape/box
+  if (
+    centroid.x >= minX &&
+    centroid.x <= maxX &&
+    centroid.y >= minY &&
+    centroid.y <= maxY
+  ) {
+    return true;
+  }
+  return false;
 }
 
 /**

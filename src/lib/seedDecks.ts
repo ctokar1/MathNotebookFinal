@@ -4,7 +4,7 @@ export function createEmptyBlankDeck(): Deck {
   const now = Date.now();
   return {
     id: `deck_local_${now}`,
-    title: 'Untitled Mathematics Lesson',
+    title: 'Untitled Presentation',
     subject: 'Mathematics',
     gradeLevel: 'Grades 9–12',
     tags: ['Whiteboard'],

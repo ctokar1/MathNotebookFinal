@@ -99,14 +99,14 @@ export function InkOverLockup({
       {showWordmark && (
         <span className="inline-flex items-baseline font-bold tracking-[-0.03em] text-[17px] leading-none text-[#142033] dark:text-white">
           {/* Stylized marker "i" matching the logo sheet */}
-          <span className="relative inline-flex flex-col items-center mr-[0.5px] translate-y-[1px]">
+          <span className="relative inline-flex flex-col items-center -mr-[1.5px] translate-y-[1px]">
             <svg
-              viewBox="0 0 18 28"
-              className="w-[11px] h-[18px] overflow-visible"
+              viewBox="3 0 10.5 28"
+              className="w-[7.5px] h-[18px] overflow-visible"
               aria-hidden="true"
             >
-              <circle cx="10.8" cy="4.2" r="2.7" fill="#155DFC" />
-              <g transform="translate(8.4, 15.6) rotate(16)">
+              <circle cx="10.4" cy="4.2" r="2.6" fill="#155DFC" />
+              <g transform="translate(8.2, 15.6) rotate(15)">
                 <rect
                   x="-2.4"
                   y="-6.5"

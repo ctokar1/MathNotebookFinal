@@ -28,7 +28,6 @@ import {
   Moon,
   MousePointer2,
   MoveHorizontal,
-  Palette,
   Pen,
   Plus,
   Presentation,
@@ -73,7 +72,7 @@ import {
   importDeckFromJsonFile,
   importPdfAsSlides,
 } from './lib/pdfTools';
-import { createEmptyBlankDeck, createStarterBlankDeck } from './lib/seedDecks';
+import { createEmptyBlankDeck } from './lib/seedDecks';
 import {
   createId,
   MATH_SYMBOL_GROUPS,
@@ -103,7 +102,11 @@ import {
   WhiteboardCanvas,
 } from './components/WhiteboardCanvas';
 import { VirtualMathTools, type ActiveMathToolState } from './components/VirtualMathTools';
-import { WebAnnotatorOverlay } from './components/WebAnnotatorOverlay';
+import {
+  WebAnnotatorOverlay,
+  type InkOverDockSide,
+  type InkOverLoadRequest,
+} from './components/WebAnnotatorOverlay';
 import { LibraryModal } from './components/LibraryModal';
 import { InsertMediaModal, type InsertTab } from './components/InsertMediaModal';
 import { InkOverLockup } from './components/InkOverLogo';
@@ -120,8 +123,6 @@ import {
   syncLiveSlideMeta,
 } from './lib/liveClassService';
 
-const LOCAL_STORAGE_KEY = 'inkover_local_deck_v1';
-const LEGACY_LOCAL_STORAGE_KEY = 'axiomboard_local_deck_v1';
 const THEME_STORAGE_KEY = 'inkover_theme_v1';
 const LEGACY_THEME_STORAGE_KEY = 'axiomboard_theme_v1';
 
@@ -208,22 +209,8 @@ const SHAPE_CATEGORIES: { category: string; items: { kind: ShapeKind; label: str
 ];
 
 export default function App() {
-  // Deck & Slide state
-  const [deck, setDeck] = useState<Deck>(() => {
-    try {
-      const saved =
-        localStorage.getItem(LOCAL_STORAGE_KEY) || localStorage.getItem(LEGACY_LOCAL_STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved) as Deck;
-        if (parsed && Array.isArray(parsed.slides) && parsed.slides.length > 0) {
-          return parsed;
-        }
-      }
-    } catch {
-      // ignore invalid storage
-    }
-    return createStarterBlankDeck();
-  });
+  // Deck & Slide state — always open to a fresh, unsaved blank untitled presentation
+  const [deck, setDeck] = useState<Deck>(() => createEmptyBlankDeck());
 
   const [currentSlideIdx, setCurrentSlideIdx] = useState(0);
   const [undoStack, setUndoStack] = useState<Slide[][]>([]);
@@ -286,7 +273,16 @@ export default function App() {
     return 'light';
   });
   const [presentMode, setPresentMode] = useState(false);
-  const [showWebOverlay, setShowWebOverlay] = useState(false);
+  const [inkOverMode, setInkOverMode] = useState<'closed' | 'overlay' | 'docked'>('closed');
+  const [inkOverDockSide, setInkOverDockSide] = useState<InkOverDockSide>('right');
+  const [inkOverSplitPct, setInkOverSplitPct] = useState(44);
+  const [isResizingSplit, setIsResizingSplit] = useState(false);
+  const [inkOverMarginPreview, setInkOverMarginPreview] = useState<InkOverDockSide | null>(null);
+  const [inkOverButtonDrag, setInkOverButtonDrag] = useState<{ x: number; y: number } | null>(null);
+  const [inkOverLoadReq, setInkOverLoadReq] = useState<InkOverLoadRequest | null>(null);
+  const workspaceRowRef = useRef<HTMLDivElement | null>(null);
+  const inkOverDraggedRef = useRef(false);
+  const isReadOnlyLink = deck.origin === 'cloud-link';
   const [showLibraryModal, setShowLibraryModal] = useState(false);
   const [insertModalTab, setInsertModalTab] = useState<InsertTab | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -350,6 +346,108 @@ export default function App() {
   const mainRef = useRef<HTMLElement | null>(null);
   const pdfAppendInputRef = useRef<HTMLInputElement | null>(null);
   const pdfReplaceInputRef = useRef<HTMLInputElement | null>(null);
+
+  const detectMarginSide = useCallback(
+    (clientX: number, includeToolbarZone = false): InkOverDockSide | null => {
+      const rect = workspaceRowRef.current?.getBoundingClientRect();
+      const leftEdge = rect ? rect.left + (isReadOnlyLink ? 0 : 82) : 82;
+      const rightEdge = rect ? rect.right : window.innerWidth;
+      const span = Math.max(300, rightEdge - leftEdge);
+      const zone = Math.min(260, Math.max(150, span * 0.25));
+
+      if (clientX <= leftEdge + zone && (includeToolbarZone || clientX >= leftEdge - 20)) {
+        return 'left';
+      }
+      if (clientX >= rightEdge - zone) {
+        return 'right';
+      }
+      return null;
+    },
+    [isReadOnlyLink],
+  );
+
+  const handleStartSplitResize = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      const rowEl = workspaceRowRef.current;
+      if (!rowEl) return;
+      setIsResizingSplit(true);
+      document.body.style.cursor = 'col-resize';
+
+      const onMove = (ev: PointerEvent) => {
+        const rect = rowEl.getBoundingClientRect();
+        const toolbarW = isReadOnlyLink ? 0 : 82;
+        const usableWidth = Math.max(420, rect.width - toolbarW);
+        const rawWidth =
+          inkOverDockSide === 'left'
+            ? ev.clientX - (rect.left + toolbarW)
+            : rect.right - ev.clientX;
+        const clampedWidth = Math.max(300, Math.min(usableWidth - 280, rawWidth));
+        const pct = (clampedWidth / rect.width) * 100;
+        setInkOverSplitPct(Number(pct.toFixed(2)));
+      };
+
+      const onUp = () => {
+        setIsResizingSplit(false);
+        document.body.style.cursor = '';
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    },
+    [inkOverDockSide, isReadOnlyLink],
+  );
+
+  const handleInkOverButtonPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return;
+      const startX = e.clientX;
+      const startY = e.clientY;
+      let dragging = false;
+      inkOverDraggedRef.current = false;
+
+      const onMove = (ev: PointerEvent) => {
+        const dist = Math.hypot(ev.clientX - startX, ev.clientY - startY);
+        if (!dragging && dist > 10) {
+          dragging = true;
+          inkOverDraggedRef.current = true;
+        }
+        if (!dragging) return;
+        setInkOverButtonDrag({ x: ev.clientX, y: ev.clientY });
+        setInkOverMarginPreview(detectMarginSide(ev.clientX, false));
+      };
+
+      const onUp = (ev: PointerEvent) => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        setInkOverButtonDrag(null);
+        setInkOverMarginPreview(null);
+
+        if (dragging) {
+          const side = detectMarginSide(ev.clientX, false);
+          if (side) {
+            closeAllToolMenus();
+            setInkOverDockSide(side);
+            setInkOverMode('docked');
+          }
+          window.setTimeout(() => {
+            inkOverDraggedRef.current = false;
+          }, 0);
+        }
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    },
+    [closeAllToolMenus, detectMarginSide],
+  );
 
   // Slide drag-to-reorder state & refs (pointer-based so mouse, stylus & touch all work)
   const [dragSlideIdx, setDragSlideIdx] = useState<number | null>(null);
@@ -438,39 +536,15 @@ export default function App() {
     return unsub;
   }, [refreshLibraries]);
 
-  const latestDeckRef = useRef(deck);
-  latestDeckRef.current = deck;
-
-  // Flush localStorage backup when leaving/reloading the page
+  // Auto-save edits to Personal Library only when signed in and working on a saved/forked cloud deck
   useEffect(() => {
-    const flushLocalBackup = () => {
-      try {
-        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(latestDeckRef.current));
-      } catch {
-        // ignore storage quota errors on large PDFs
-      }
-    };
-    window.addEventListener('pagehide', flushLocalBackup);
-    return () => window.removeEventListener('pagehide', flushLocalBackup);
-  }, []);
-
-  // Debounced local backup & auto-save to Personal Library when signed in
-  useEffect(() => {
-    const localSaveTimer = window.setTimeout(() => {
-      try {
-        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(deck));
-      } catch {
-        // ignore storage quota errors on large PDFs
-      }
-    }, 450);
-
     if (autoSaveTimerRef.current) {
       window.clearTimeout(autoSaveTimerRef.current);
       autoSaveTimerRef.current = null;
     }
 
     if (!authReady || !user || !isDirtyRef.current || deck.origin === 'cloud-link') {
-      return () => window.clearTimeout(localSaveTimer);
+      return;
     }
     // Automatically save edits (including forked Shared Library decks!) to Personal Library
     if (deck.origin === 'shared' || deck.origin === 'personal') {
@@ -773,6 +847,48 @@ export default function App() {
     setToolMode('select');
   };
 
+  const dockSavedWebframeToSide = useCallback(
+    (elId: string, url: string, title: string, side: InkOverDockSide) => {
+      closeAllToolMenus();
+      handleSlideChange(
+        (prev) => ({
+          ...prev,
+          elements: prev.elements.filter((item) => item.id !== elId),
+        }),
+        true,
+      );
+      setSelectedElementId((cur) => (cur === elId ? null : cur));
+      setInkOverMarginPreview(null);
+      setInkOverLoadReq({ url, title, nonce: Date.now() });
+      setInkOverDockSide(side);
+      setInkOverMode('docked');
+      showToast(`Docked ${title || 'InkOver'} to ${side} margin.`);
+    },
+    [closeAllToolMenus, handleSlideChange, showToast],
+  );
+
+  const handleWebframeDragMove = useCallback(
+    (clientX: number | null) => {
+      if (clientX === null) {
+        setInkOverMarginPreview(null);
+        return;
+      }
+      setInkOverMarginPreview(detectMarginSide(clientX, true));
+    },
+    [detectMarginSide],
+  );
+
+  const handleWebframeDropToMargin = useCallback(
+    (elId: string, url: string, title: string, clientX: number): boolean => {
+      setInkOverMarginPreview(null);
+      const side = detectMarginSide(clientX, true);
+      if (!side) return false;
+      dockSavedWebframeToSide(elId, url, title, side);
+      return true;
+    },
+    [detectMarginSide, dockSavedWebframeToSide],
+  );
+
   const handlePlotPointsFromTable = (points: PlottedPoint[], title: string) => {
     const existingGraph = currentSlide.elements.find((el) => el.kind === 'graph');
     if (existingGraph && existingGraph.kind === 'graph') {
@@ -1060,8 +1176,6 @@ export default function App() {
     reader.readAsDataURL(file);
   };
 
-  const isReadOnlyLink = deck.origin === 'cloud-link';
-
   if (studentConnection) {
     return (
       <StudentLiveViewer
@@ -1084,10 +1198,12 @@ export default function App() {
     <div className="h-screen w-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 overflow-hidden transition-colors">
       {/* Unified Single-Row Top Bar (48px, overflow-visible so dropdowns never clip) */}
       {!presentMode && (
-        <header className="h-12 px-3 bg-white dark:bg-[#0F172A] border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0 z-30 overflow-visible">
-          {/* Left: Brand, Title, Origin Dot & Core Workspace Actions */}
-          <div className="flex items-center gap-2 min-w-0">
-            <InkOverLockup iconClassName="w-7 h-7" />
+        <header className="h-12 px-2.5 sm:px-3 bg-white dark:bg-[#0F172A] border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0 z-30 overflow-visible">
+          {/* Left: Brand, Flexible Lesson Title, Origin Dot & Primary Library Nav */}
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
+            <div className="shrink-0">
+              <InkOverLockup iconClassName="w-7 h-7" showWordmark={true} />
+            </div>
 
             <div className="h-5 w-[1px] bg-slate-200 dark:bg-slate-700 mx-0.5 shrink-0" />
 
@@ -1098,7 +1214,7 @@ export default function App() {
                 isDirtyRef.current = true;
                 setDeck((prev) => ({ ...prev, title: e.target.value, updatedAtMs: Date.now() }));
               }}
-              className="text-xs font-semibold text-[#142033] dark:text-slate-100 bg-slate-50/70 dark:bg-slate-800/80 border border-transparent hover:border-slate-300 dark:hover:border-slate-600 focus:border-[#155DFC] focus:bg-white dark:focus:bg-slate-800 rounded-lg px-2 py-1 focus:outline-none w-28 sm:w-36 xl:w-40 truncate"
+              className="text-xs font-semibold text-[#142033] dark:text-slate-100 bg-slate-50/70 dark:bg-slate-800/80 border border-transparent hover:border-slate-300 dark:hover:border-slate-600 focus:border-[#155DFC] focus:bg-white dark:focus:bg-slate-800 rounded-lg px-2 py-1 focus:outline-none min-w-[72px] w-full max-w-[152px] shrink truncate"
               title="Edit lesson title"
             />
             <span
@@ -1131,31 +1247,31 @@ export default function App() {
                 className="h-8 px-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
                 title="Presentation Library & Files"
               >
-                <FolderOpen className="w-4 h-4 text-[#155DFC] dark:text-blue-400" />
-                <span className="hidden lg:inline">Library</span>
+                <FolderOpen className="w-4 h-4 text-[#155DFC] dark:text-blue-400 shrink-0" />
+                <span className="hidden xl:inline">Library</span>
               </button>
               <button
                 type="button"
                 onClick={() => setInsertModalTab('graph')}
-                className="h-8 px-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                className="hidden 2xl:inline-flex h-8 px-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white items-center gap-1.5 whitespace-nowrap transition-colors"
                 title="Insert Graph, 3D Model, Table or Activity"
               >
-                <Box className="w-4 h-4 text-sky-600 dark:text-sky-400" />
-                <span className="hidden xl:inline">Math Tools</span>
+                <Box className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+                <span>Math Tools</span>
               </button>
               <button
                 type="button"
-                onClick={() => setShowWebOverlay(true)}
-                className="h-8 px-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                onClick={() => setInkOverMode((m) => (m === 'closed' ? 'overlay' : 'closed'))}
+                className="hidden 2xl:inline-flex h-8 px-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white items-center gap-1.5 whitespace-nowrap transition-colors"
                 title="Ink Over External App or Webpage"
               >
-                <Globe className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                <span className="hidden xl:inline">Ink App</span>
+                <Globe className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span>Ink App</span>
               </button>
             </nav>
           </div>
 
-          {/* Right: Compact Board Tools, Export, Theme, Account & Present */}
+          {/* Right: Organized Tool Clusters (History | Board & Lesson | File & Account | Live & Present) */}
           <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
@@ -1191,7 +1307,7 @@ export default function App() {
                   backgroundType: e.target.value as BackgroundType,
                 }))
               }
-              className="h-8 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 text-slate-700 dark:text-slate-200 focus:outline-none focus:border-blue-600 max-w-[116px]"
+              className="h-8 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 text-slate-700 dark:text-slate-200 focus:outline-none focus:border-blue-600 w-[98px] xl:w-[110px]"
               title="Canvas Background Grid"
             >
               <option value="blank">Blank Canvas</option>
@@ -1214,7 +1330,7 @@ export default function App() {
                     closeAllToolMenus();
                     setShowCanvasColorMenu(next);
                   }}
-                  className={`h-8 px-2 border rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap ${
+                  className={`w-8 h-8 border rounded-lg inline-flex items-center justify-center relative transition-colors ${
                     showCanvasColorMenu
                       ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-500 text-blue-900 dark:text-blue-200'
                       : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200'
@@ -1223,10 +1339,9 @@ export default function App() {
                   aria-label="Change Canvas Color"
                 >
                   <span
-                    className="w-3.5 h-3.5 rounded-full border border-slate-400/70 dark:border-slate-500 shrink-0"
+                    className="w-4 h-4 rounded-full border border-slate-400/80 dark:border-slate-500 shadow-2xs"
                     style={{ backgroundColor: currentCanvasDisplayColor }}
                   />
-                  <Palette className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" />
                 </button>
                 {showCanvasColorMenu && (
                   <div className="absolute right-0 mt-1.5 w-64 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-xl p-3.5 z-50 space-y-3 text-xs">
@@ -1312,19 +1427,20 @@ export default function App() {
             {/* Import PDF */}
             {!isReadOnlyLink && (
               <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = !showPdfMenu;
-                    closeAllToolMenus();
-                    setShowPdfMenu(next);
-                  }}
-                  className="h-8 px-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-xs font-medium text-slate-800 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap"
-                  title="Import PDF into Slideshow"
-                >
-                  <FileUp className="w-4 h-4 text-blue-700 dark:text-blue-400" />
-                  <span className="hidden sm:inline">PDF</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !showPdfMenu;
+                      closeAllToolMenus();
+                      setShowPdfMenu(next);
+                    }}
+                    className="h-8 px-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-xs font-medium text-slate-800 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap"
+                    title="Import PDF into Slideshow"
+                    aria-label="Import PDF"
+                  >
+                    <FileUp className="w-4 h-4 text-blue-700 dark:text-blue-400" />
+                    <span className="hidden xl:inline">PDF</span>
+                  </button>
                 {showPdfMenu && (
                   <div className="absolute right-0 mt-1.5 w-72 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-xl p-2 z-50 space-y-1 text-sm">
                     <button
@@ -1607,12 +1723,11 @@ export default function App() {
             <button
               type="button"
               onClick={() => exportDeckToPdf(deck)}
-              className="h-8 px-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap"
+              className="w-8 h-8 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-slate-700 dark:text-slate-200 inline-flex items-center justify-center transition-colors"
               title="Export Slideshow to PDF"
               aria-label="Export PDF"
             >
               <FileDown className="w-4 h-4 text-slate-700 dark:text-slate-300" />
-              <span className="hidden 2xl:inline">Export</span>
             </button>
 
             {/* Save / Account */}
@@ -1621,7 +1736,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleSavePersonalNow}
-                  className="h-8 px-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-xs font-medium text-slate-800 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap"
+                  className="h-8 px-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-xs font-medium text-slate-800 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap relative"
                   title={
                     syncStatus === 'saving'
                       ? 'Saving to Personal Library...'
@@ -1629,36 +1744,56 @@ export default function App() {
                         ? 'Saved to Personal Library'
                         : 'Save Copy to Personal Library'
                   }
+                  aria-label="Save to Personal Library"
                 >
-                  <Save className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
-                  <span className="hidden xl:inline">
+                  <Save className="w-4 h-4 text-blue-700 dark:text-blue-400" />
+                  <span className="hidden 2xl:inline">
                     {syncStatus === 'saving'
                       ? 'Saving...'
                       : syncStatus === 'saved'
                         ? 'Saved'
                         : 'Save'}
                   </span>
+                  {syncStatus === 'saved' && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 2xl:hidden" />
+                  )}
+                  {syncStatus === 'saving' && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse 2xl:hidden" />
+                  )}
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowLibraryModal(true)}
-                  className="h-8 px-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-200 max-w-[92px] truncate"
-                  title={user.email || ''}
+                  className="w-8 h-8 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg text-xs font-semibold text-[#142033] dark:text-slate-100 inline-flex items-center justify-center shrink-0 overflow-hidden"
+                  title={`Account: ${user.email || user.displayName || 'Teacher'} (Open Library)`}
+                  aria-label="Account and Library"
                 >
-                  {user.email?.split('@')[0] || user.displayName}
+                  {user.photoURL ? (
+                    <img
+                      src={user.photoURL}
+                      alt={user.displayName || 'Account'}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <span>{(user.displayName || user.email || 'T').charAt(0).toUpperCase()}</span>
+                  )}
                 </button>
               </div>
             ) : (
               <button
                 type="button"
                 onClick={handleSignIn}
-                className="h-8 px-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-xs font-medium text-slate-800 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap"
+                className="h-8 px-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-xs font-medium text-slate-800 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap"
                 title="Teacher Google Sign In"
+                aria-label="Sign In"
               >
                 <LogIn className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
-                <span className="hidden lg:inline">Sign In</span>
+                <span className="hidden xl:inline">Sign In</span>
               </button>
             )}
+
+            <div className="h-5 w-[1px] bg-slate-200 dark:bg-slate-700 mx-0.5" />
 
             {/* Student Portal: Join Class */}
             <button
@@ -1668,11 +1803,13 @@ export default function App() {
                 setInitialJoinCode('');
                 setShowStudentJoinModal(true);
               }}
-              className="h-8 px-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-xs font-medium text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              className="h-8 px-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-xs font-medium text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
               title="Join a Teacher's Live Class with Class ID"
+              aria-label="Join Class"
             >
               <Users className="w-3.5 h-3.5 text-[#155DFC] dark:text-blue-400" />
-              <span className="hidden sm:inline">Join Class</span>
+              <span className="hidden lg:inline">Join</span>
+              <span className="hidden 2xl:inline">Class</span>
             </button>
 
             {/* Teacher Live Broadcast CTA / Status */}
@@ -1709,7 +1846,7 @@ export default function App() {
                 setPresentMode(true);
                 setSelectedElementId(null);
               }}
-              className="h-8 px-3 bg-[#155DFC] hover:bg-[#0F4CE0] text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ml-0.5 shadow-xs"
+              className="h-8 px-2.5 bg-[#155DFC] hover:bg-[#0F4CE0] text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 shadow-xs"
             >
               <Presentation className="w-4 h-4" />
               <span>Present</span>
@@ -1719,10 +1856,10 @@ export default function App() {
       )}
 
       {/* Main Board Area */}
-      <div className="flex-1 relative flex min-h-0 overflow-hidden">
+      <div ref={workspaceRowRef} className="flex-1 relative flex min-h-0 overflow-hidden">
         {/* Left Drawing Toolbar (Available in BOTH Edit Mode and Present Mode!) */}
         {!isReadOnlyLink && (
-          <aside className="w-[82px] bg-white dark:bg-[#0F172A] border-r border-slate-200 dark:border-slate-800 flex flex-col items-center py-1.5 gap-0.5 z-30 shrink-0">
+          <aside className="order-1 w-[82px] bg-white dark:bg-[#0F172A] border-r border-slate-200 dark:border-slate-800 flex flex-col items-center py-1.5 gap-0.5 z-30 shrink-0">
             <ToolButton
               active={toolMode === 'select'}
               onClick={() => {
@@ -2061,21 +2198,35 @@ export default function App() {
               tooltip="Insert 3D Model / Graph / Sorting Game / Media"
               icon={Box}
             />
-            <ToolButton
-              active={showWebOverlay}
-              onClick={() => {
-                closeAllToolMenus();
-                setShowWebOverlay(true);
-              }}
-              label="InkOver"
-              tooltip="Ink Over External App or Webpage"
-              icon={Globe}
-            />
+            <div
+              onPointerDown={handleInkOverButtonPointerDown}
+              className="w-full flex justify-center cursor-grab active:cursor-grabbing"
+            >
+              <ToolButton
+                active={inkOverMode !== 'closed'}
+                onClick={() => {
+                  if (inkOverDraggedRef.current) {
+                    inkOverDraggedRef.current = false;
+                    return;
+                  }
+                  closeAllToolMenus();
+                  setInkOverMode((m) => (m === 'closed' ? 'overlay' : 'closed'));
+                }}
+                label="InkOver"
+                tooltip="Click for InkOver, or drag to the left or right margin for an adjustable split window"
+                icon={Globe}
+              />
+            </div>
           </aside>
         )}
 
         {/* Canvas Viewport */}
-        <main ref={mainRef} className="flex-1 relative min-w-0 min-h-0">
+        <main
+          ref={mainRef}
+          className={`flex-1 relative min-w-0 min-h-0 ${
+            inkOverMode === 'docked' && inkOverDockSide === 'left' ? 'order-4' : 'order-2'
+          }`}
+        >
           <WhiteboardCanvas
             slide={currentSlide}
             toolMode={toolMode}
@@ -2096,6 +2247,9 @@ export default function App() {
             selectedStrokeIds={selectedStrokeIds}
             onSelectStrokes={setSelectedStrokeIds}
             darkMode={theme === 'dark'}
+            onWebframeDragMove={handleWebframeDragMove}
+            onWebframeDropToMargin={handleWebframeDropToMargin}
+            onDockWebframeToSide={dockSavedWebframeToSide}
           />
 
           {/* Quick Floating Color & Discrete Size Strip (Pen / Shape) — Available in Edit & Present Mode */}
@@ -2829,7 +2983,145 @@ export default function App() {
             </div>
           )}
         </main>
+
+        {/* Left or Right Margin Drop Zone Preview while dragging InkOver */}
+        {inkOverMarginPreview && (
+          <div
+            style={
+              inkOverMarginPreview === 'left'
+                ? { left: isReadOnlyLink ? 0 : 82, width: `${inkOverSplitPct}%` }
+                : { right: 0, width: `${inkOverSplitPct}%` }
+            }
+            className="pointer-events-none absolute top-0 bottom-0 z-50 border-2 border-dashed border-[#155DFC] bg-[#155DFC]/12 backdrop-blur-[1px] flex items-center justify-center p-4"
+          >
+            <div className="bg-[#142033]/95 text-white border border-blue-400/50 rounded-2xl shadow-2xl px-4 py-3 text-center space-y-1">
+              <div className="text-xs font-semibold text-blue-300 uppercase tracking-wider">
+                Split Margin Dock
+              </div>
+              <div className="text-sm font-semibold">
+                Drop here to lock InkOver to the {inkOverMarginPreview} margin
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Adjustable Split Divider + Persistent InkOver Host (Docked Left/Right Margin or Full Overlay) */}
+        {inkOverMode !== 'closed' && (
+          <>
+            {inkOverMode === 'docked' && (
+              <div
+                key="inkover-split-handle"
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize InkOver split window"
+                onPointerDown={handleStartSplitResize}
+                className="order-3 w-2.5 bg-slate-200 dark:bg-slate-800 hover:bg-[#155DFC]/25 dark:hover:bg-[#155DFC]/35 border-x border-slate-300 dark:border-slate-700 cursor-col-resize select-none touch-none flex items-center justify-center shrink-0 z-30 transition-colors group"
+                title="Drag left or right to resize split window"
+              >
+                <div className="w-1 h-12 rounded-full bg-slate-400 dark:bg-slate-500 group-hover:bg-[#155DFC] transition-colors" />
+              </div>
+            )}
+            <div
+              key="inkover-host"
+              style={inkOverMode === 'docked' ? { width: `${inkOverSplitPct}%` } : undefined}
+              className={
+                inkOverMode === 'docked'
+                  ? `${
+                      inkOverDockSide === 'left' ? 'order-2' : 'order-4'
+                    } relative h-full shrink-0 min-w-[300px] max-w-[72%] z-20 flex flex-col bg-white dark:bg-slate-900 overflow-hidden`
+                  : 'fixed inset-0 z-50 bg-slate-950/75 flex flex-col p-3 md:p-5'
+              }
+            >
+              <WebAnnotatorOverlay
+                layoutMode={inkOverMode}
+                dockSide={inkOverDockSide}
+                isResizingSplit={isResizingSplit}
+                externalLoadRequest={inkOverLoadReq}
+                onDockToMargin={(side) => {
+                  setInkOverDockSide(side);
+                  setInkOverMode('docked');
+                }}
+                onUndockToOverlay={() => setInkOverMode('overlay')}
+                onDragHoverMarginChange={setInkOverMarginPreview}
+                onClose={() => setInkOverMode('closed')}
+                onCaptureToSlide={(dataUrl, title) => {
+                  insertBoardElement({
+                    id: createId('cap'),
+                    kind: 'image',
+                    x: 60,
+                    y: 40,
+                    w: 1160,
+                    h: 640,
+                    src: dataUrl,
+                    caption: title,
+                  });
+                  showToast('Saved annotated capture onto current slide.');
+                }}
+                onCaptureWebToSlide={({ url, title, strokes: overlayStrokes, canvasWidth, canvasHeight }) => {
+                  const frameW = 680;
+                  const frameH = 420;
+                  const frameX = Math.round((PAGE_WIDTH - frameW) / 2);
+                  const frameY = Math.round((DEFAULT_PAGE_HEIGHT - frameH) / 2);
+                  const sx = frameW / Math.max(canvasWidth, 1);
+                  const sy = frameH / Math.max(canvasHeight, 1);
+                  const mappedStrokes: Stroke[] = overlayStrokes.map((st) => ({
+                    ...st,
+                    id: createId('webink'),
+                    width: Math.max(2, Math.round(st.width * Math.min(sx, sy))),
+                    points: st.points.map((p) => ({
+                      ...p,
+                      x: frameX + p.x * sx,
+                      y: frameY + p.y * sy,
+                    })),
+                  }));
+                  const frameId = createId('web');
+                  handleSlideChange(
+                    (prev) => ({
+                      ...prev,
+                      elements: [
+                        ...prev.elements,
+                        {
+                          id: frameId,
+                          kind: 'webframe',
+                          x: frameX,
+                          y: frameY,
+                          w: frameW,
+                          h: frameH,
+                          title,
+                          url,
+                        },
+                      ],
+                      strokes: [...prev.strokes, ...mappedStrokes],
+                    }),
+                    true,
+                  );
+                  setSelectedElementId(frameId);
+                  setToolMode('select');
+                  showToast(`Saved ${title} onto slide — grab and drag it to either margin anytime.`);
+                }}
+              />
+            </div>
+          </>
+        )}
       </div>
+
+      {/* Floating Drag Ghost when dragging InkOver button from left toolbar */}
+      {inkOverButtonDrag && (
+        <div
+          style={{
+            left: inkOverButtonDrag.x + 14,
+            top: inkOverButtonDrag.y - 18,
+          }}
+          className="fixed z-[60] pointer-events-none bg-[#155DFC] text-white px-3 py-1.5 rounded-xl shadow-xl text-xs font-semibold inline-flex items-center gap-1.5 border border-blue-300/40"
+        >
+          <Globe className="w-3.5 h-3.5" />
+          <span>
+            {inkOverMarginPreview
+              ? `Release to Dock ${inkOverMarginPreview === 'left' ? 'Left' : 'Right'}`
+              : 'Drag to Left or Right Margin'}
+          </span>
+        </div>
+      )}
 
       {/* Compact Bottom Slide Strip (Edit Mode, 48px) */}
       {!presentMode && (
@@ -3127,68 +3419,6 @@ export default function App() {
         }}
       />
 
-      {/* Live App / Web Ink Overlay */}
-      {showWebOverlay && (
-        <WebAnnotatorOverlay
-          onClose={() => setShowWebOverlay(false)}
-          onCaptureToSlide={(dataUrl, title) => {
-            insertBoardElement({
-              id: createId('cap'),
-              kind: 'image',
-              x: 60,
-              y: 40,
-              w: 1160,
-              h: 640,
-              src: dataUrl,
-              caption: title,
-            });
-            showToast('Saved annotated capture onto current slide.');
-          }}
-          onCaptureWebToSlide={({ url, title, strokes: overlayStrokes, canvasWidth, canvasHeight }) => {
-            const frameX = 40;
-            const frameY = 36;
-            const frameW = 1200;
-            const frameH = 648;
-            const sx = frameW / Math.max(canvasWidth, 1);
-            const sy = frameH / Math.max(canvasHeight, 1);
-            const mappedStrokes: Stroke[] = overlayStrokes.map((st) => ({
-              ...st,
-              id: createId('webink'),
-              width: Math.max(2, Math.round(st.width * Math.min(sx, sy))),
-              points: st.points.map((p) => ({
-                ...p,
-                x: frameX + p.x * sx,
-                y: frameY + p.y * sy,
-              })),
-            }));
-            const frameId = createId('web');
-            handleSlideChange(
-              (prev) => ({
-                ...prev,
-                elements: [
-                  ...prev.elements,
-                  {
-                    id: frameId,
-                    kind: 'webframe',
-                    x: frameX,
-                    y: frameY,
-                    w: frameW,
-                    h: frameH,
-                    title,
-                    url,
-                  },
-                ],
-                strokes: [...prev.strokes, ...mappedStrokes],
-              }),
-              true,
-            );
-            setSelectedElementId(frameId);
-            setToolMode('select');
-            showToast(`Saved ${title} & ${mappedStrokes.length} ink strokes onto slide.`);
-          }}
-        />
-      )}
-
       {/* Teacher Presentation Library & Import/Export Modal */}
       {showLibraryModal && (
         <LibraryModal
@@ -3247,6 +3477,7 @@ export default function App() {
             setCurrentSlideIdx(0);
             setUndoStack([]);
             setRedoStack([]);
+            setSyncStatus('local');
           }}
           onImportPdf={handlePdfImport}
           onImportJson={async (file) => {

@@ -3,10 +3,14 @@ import {
   Camera,
   Eraser,
   ExternalLink,
-  Globe,
+  GripHorizontal,
+  Maximize2,
   MonitorUp,
   MousePointerClick,
+  PanelLeft,
+  PanelRight,
   PenLine,
+  SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react';
@@ -14,7 +18,22 @@ import type { Stroke } from '../types/board';
 import { createId, splitStrokeByEraser } from '../lib/mathUtils';
 import { InkOverIcon } from './InkOverLogo';
 
+export type InkOverDockSide = 'left' | 'right';
+
+export interface InkOverLoadRequest {
+  url: string;
+  title?: string;
+  nonce: number;
+}
+
 interface WebAnnotatorOverlayProps {
+  layoutMode: 'overlay' | 'docked';
+  dockSide: InkOverDockSide;
+  isResizingSplit?: boolean;
+  externalLoadRequest?: InkOverLoadRequest | null;
+  onDockToMargin: (side: InkOverDockSide) => void;
+  onUndockToOverlay: () => void;
+  onDragHoverMarginChange?: (hoveringSide: InkOverDockSide | null) => void;
   onClose: () => void;
   onCaptureToSlide: (imageDataUrl: string, title: string) => void;
   onCaptureWebToSlide: (payload: {
@@ -27,17 +46,25 @@ interface WebAnnotatorOverlayProps {
 }
 
 const PRESET_MATH_SITES = [
-  { label: 'Desmos Calculator', url: 'https://www.desmos.com/calculator' },
+  { label: 'Desmos Calculator', shortLabel: 'Desmos', url: 'https://www.desmos.com/calculator' },
   {
     label: 'PhET Quadratics',
+    shortLabel: 'PhET',
     url: 'https://phet.colorado.edu/sims/html/graphing-quadratics/latest/graphing-quadratics_all.html',
   },
-  { label: 'GeoGebra Classic', url: 'https://www.geogebra.org/classic' },
+  { label: 'GeoGebra Classic', shortLabel: 'GeoGebra', url: 'https://www.geogebra.org/classic' },
 ];
 
 const OVERLAY_SIZES = [2, 4, 7, 12];
 
 export function WebAnnotatorOverlay({
+  layoutMode,
+  dockSide,
+  isResizingSplit = false,
+  externalLoadRequest = null,
+  onDockToMargin,
+  onUndockToOverlay,
+  onDragHoverMarginChange,
   onClose,
   onCaptureToSlide,
   onCaptureWebToSlide,
@@ -52,6 +79,8 @@ export function WebAnnotatorOverlay({
   const [strokes, setStrokes] = useState<Stroke[]>([]);
   const [screenError, setScreenError] = useState<string | null>(null);
   const [isScreenActive, setIsScreenActive] = useState(false);
+  const [showToolsPopover, setShowToolsPopover] = useState(false);
+  const [headerDragOffset, setHeaderDragOffset] = useState<{ dx: number; dy: number } | null>(null);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -60,6 +89,14 @@ export function WebAnnotatorOverlay({
   const isPointerDownRef = useRef(false);
   const strokesRef = useRef<Stroke[]>([]);
   strokesRef.current = strokes;
+
+  useEffect(() => {
+    if (!externalLoadRequest?.url) return;
+    setSourceMode('web');
+    setInteractionMode('interact');
+    setUrlInput(externalLoadRequest.url);
+    setActiveUrl(externalLoadRequest.url);
+  }, [externalLoadRequest?.nonce, externalLoadRequest?.url]);
 
   useEffect(() => {
     return () => {
@@ -144,7 +181,6 @@ export function WebAnnotatorOverlay({
       ctx.fillStyle = '#0F172A';
       ctx.fillRect(0, 0, 1280, 720);
 
-      // Draw video preserving aspect ratio just like object-contain
       const vw = videoRef.current.videoWidth;
       const vh = videoRef.current.videoHeight;
       const scale = Math.min(1280 / vw, 720 / vh);
@@ -163,7 +199,6 @@ export function WebAnnotatorOverlay({
       return;
     }
 
-    // Website mode: embed the live site frame AND map all overlay strokes directly on top of it
     const matchedPreset = PRESET_MATH_SITES.find((p) => p.url === activeUrl);
     onCaptureWebToSlide({
       url: activeUrl,
@@ -182,230 +217,413 @@ export function WebAnnotatorOverlay({
     return `https://${trimmed}`;
   };
 
-  return (
-    <div className="fixed inset-0 z-50 bg-slate-950/75 flex flex-col p-3 md:p-5">
-      <div className="flex-1 bg-white dark:bg-slate-900 rounded-xl overflow-hidden shadow-2xl flex flex-col border border-slate-300 dark:border-slate-700">
-        {/* Top Control Bar */}
-        <div className="px-4 py-2.5 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-2">
-              <InkOverIcon className="w-5 h-5 shrink-0" />
-              <span className="text-sm font-semibold whitespace-nowrap">InkOver Live App &amp; Web</span>
-            </div>
+  const handleHeaderDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, input, a, select, form')) return;
 
-            {/* Primary Mode Switch: Interact vs Annotate */}
-            <div className="flex items-center bg-slate-800 rounded-lg p-0.5 text-xs border border-slate-700">
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let dragging = false;
+
+    const getHoverSide = (clientX: number, dx: number): InkOverDockSide | null => {
+      if (layoutMode === 'overlay') {
+        if (clientX <= window.innerWidth * 0.34 || dx < -130) return 'left';
+        if (clientX >= window.innerWidth * 0.66 || dx > 130) return 'right';
+        return null;
+      }
+      if (dockSide === 'left' && clientX >= window.innerWidth * 0.68) return 'right';
+      if (dockSide === 'right' && clientX <= window.innerWidth * 0.32) return 'left';
+      return null;
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!dragging && Math.hypot(dx, dy) > 8) {
+        dragging = true;
+      }
+      if (!dragging) return;
+
+      setHeaderDragOffset({ dx, dy });
+      onDragHoverMarginChange?.(getHoverSide(ev.clientX, dx));
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      onDragHoverMarginChange?.(null);
+      setHeaderDragOffset(null);
+
+      if (!dragging) return;
+      const dx = ev.clientX - startX;
+      const hoverSide = getHoverSide(ev.clientX, dx);
+      if (layoutMode === 'overlay') {
+        if (hoverSide) {
+          onDockToMargin(hoverSide);
+        }
+      } else if (layoutMode === 'docked') {
+        if (hoverSide && hoverSide !== dockSide) {
+          onDockToMargin(hoverSide);
+        } else if (
+          (dockSide === 'right' && (dx < -130 || ev.clientX < window.innerWidth * 0.45)) ||
+          (dockSide === 'left' && (dx > 130 || ev.clientX > window.innerWidth * 0.55))
+        ) {
+          onUndockToOverlay();
+        }
+      }
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
+  const isDocked = layoutMode === 'docked';
+
+  return (
+    <div
+      style={
+        headerDragOffset && !isDocked
+          ? {
+              transform: `translate3d(${headerDragOffset.dx * 0.35}px, ${headerDragOffset.dy * 0.25}px, 0) scale(${
+                Math.abs(headerDragOffset.dx) > 100 ? 0.96 : 1
+              })`,
+              transition: 'none',
+            }
+          : undefined
+      }
+      className={`relative flex-1 bg-white dark:bg-slate-900 flex flex-col overflow-hidden ${
+        isDocked
+          ? 'h-full w-full'
+          : 'rounded-xl shadow-2xl border border-slate-300 dark:border-slate-700'
+      }`}
+    >
+      {/* Single-Row Top Control Bar (Drag handle to dock left/right or pop out) */}
+      <div
+        onPointerDown={handleHeaderDragStart}
+        className={`bg-slate-900 text-white select-none cursor-grab active:cursor-grabbing flex items-center justify-between gap-2 shrink-0 ${
+          isDocked ? 'px-2 py-1.5' : 'px-3.5 py-2'
+        }`}
+        title={
+          isDocked
+            ? 'Drag toward the center to expand, toward the opposite edge to switch margins, or use the split divider to resize'
+            : 'Drag toward the left or right margin to dock as an adjustable split window'
+        }
+      >
+        <div className="flex items-center gap-1.5 min-w-0">
+          <GripHorizontal className="w-4 h-4 text-slate-400 shrink-0" />
+          <InkOverIcon className="w-5 h-5 shrink-0" />
+          <span className="text-xs sm:text-sm font-semibold whitespace-nowrap truncate">
+            {isDocked ? 'InkOver' : 'InkOver Live App & Web'}
+          </span>
+        </div>
+
+        {/* Primary Mode Switch: Interact vs Annotate */}
+        <div className="flex items-center bg-slate-800 rounded-lg p-0.5 text-xs border border-slate-700 shrink-0">
+          <button
+            type="button"
+            onClick={() => setInteractionMode('interact')}
+            className={`px-2 py-1 rounded-md font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap ${
+              interactionMode === 'interact'
+                ? 'bg-emerald-600 text-white shadow-sm'
+                : 'text-slate-300 hover:text-white'
+            }`}
+            title="Interact with the website/app underneath"
+          >
+            <MousePointerClick className="w-3.5 h-3.5" />
+            <span>{isDocked ? 'Interact' : 'Interact with Site'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setInteractionMode('annotate')}
+            className={`px-2 py-1 rounded-md font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap ${
+              interactionMode === 'annotate'
+                ? 'bg-[#155DFC] text-white shadow-sm'
+                : 'text-slate-300 hover:text-white'
+            }`}
+            title="Draw ink independently on the InkOver panel"
+          >
+            <PenLine className="w-3.5 h-3.5" />
+            <span>{isDocked ? 'Annotate' : 'Annotate Over Site'}</span>
+          </button>
+        </div>
+
+        {/* Compact Window, Save & Tools Actions */}
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowToolsPopover((v) => !v)}
+            className={`p-1.5 rounded-lg inline-flex items-center gap-1 text-xs font-medium transition-colors ${
+              showToolsPopover
+                ? 'bg-[#155DFC] text-white'
+                : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+            }`}
+            title="Site URL, Presets & Ink Settings"
+            aria-label="Site URL, Presets & Ink Settings"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            {!isDocked && <span className="hidden md:inline">Site &amp; Ink</span>}
+          </button>
+
+          <button
+            type="button"
+            onClick={captureSnapshotToSlide}
+            className={`bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1 shrink-0 ${
+              isDocked ? 'p-1.5' : 'px-2.5 py-1.5'
+            }`}
+            title="Save InkOver to current slide"
+            aria-label="Save InkOver to current slide"
+          >
+            <Camera className="w-3.5 h-3.5" />
+            {!isDocked && <span className="hidden sm:inline">Save to Slide</span>}
+          </button>
+
+          {isDocked ? (
+            <>
               <button
                 type="button"
-                onClick={() => setInteractionMode('interact')}
-                className={`px-3 py-1.5 rounded-md font-semibold inline-flex items-center gap-1.5 transition-colors ${
-                  interactionMode === 'interact'
-                    ? 'bg-emerald-600 text-white shadow-sm'
-                    : 'text-slate-300 hover:text-white'
-                }`}
+                onClick={() => onDockToMargin(dockSide === 'left' ? 'right' : 'left')}
+                className="p-1.5 bg-slate-800 hover:bg-slate-700 rounded-lg text-slate-200"
+                title={dockSide === 'left' ? 'Move InkOver to Right Margin' : 'Move InkOver to Left Margin'}
+                aria-label={dockSide === 'left' ? 'Move InkOver to Right Margin' : 'Move InkOver to Left Margin'}
               >
-                <MousePointerClick className="w-3.5 h-3.5" />
-                Interact with Site
+                {dockSide === 'left' ? (
+                  <PanelRight className="w-3.5 h-3.5" />
+                ) : (
+                  <PanelLeft className="w-3.5 h-3.5" />
+                )}
               </button>
               <button
                 type="button"
-                onClick={() => setInteractionMode('annotate')}
-                className={`px-3 py-1.5 rounded-md font-semibold inline-flex items-center gap-1.5 transition-colors ${
-                  interactionMode === 'annotate'
-                    ? 'bg-[#155DFC] text-white shadow-sm'
-                    : 'text-slate-300 hover:text-white'
+                onClick={onUndockToOverlay}
+                className="p-1.5 bg-slate-800 hover:bg-slate-700 rounded-lg text-slate-200"
+                title="Expand InkOver to Full Overlay"
+                aria-label="Expand InkOver"
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => onDockToMargin('left')}
+                className="px-2 py-1.5 bg-slate-800 hover:bg-[#155DFC] text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1 border border-slate-700"
+                title="Dock InkOver into left-side adjustable split window"
+              >
+                <PanelLeft className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Left</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onDockToMargin('right')}
+                className="px-2 py-1.5 bg-[#155DFC] hover:bg-[#0F4CE0] text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1"
+                title="Dock InkOver into right-side adjustable split window"
+              >
+                <PanelRight className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Right</span>
+              </button>
+            </>
+          )}
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 bg-slate-800 hover:bg-rose-600 rounded-lg text-slate-200"
+            title="Close InkOver"
+            aria-label="Close InkOver"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Collapsible Site URL, Presets & Ink Settings Popover (keeps main view clutter-free) */}
+      {showToolsPopover && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="absolute top-11 right-2.5 z-40 w-[330px] max-w-[calc(100%-1.25rem)] bg-slate-900 text-white border border-slate-700 rounded-xl shadow-2xl p-3 space-y-3 text-xs"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold text-slate-200">Source &amp; URL</span>
+            <div className="flex items-center bg-slate-800 rounded-lg p-0.5 border border-slate-700">
+              <button
+                type="button"
+                onClick={() => setSourceMode('web')}
+                className={`px-2 py-1 rounded-md font-medium ${
+                  sourceMode === 'web' ? 'bg-sky-600 text-white' : 'text-slate-300 hover:text-white'
                 }`}
               >
-                <PenLine className="w-3.5 h-3.5" />
-                Annotate Over Site
+                Web
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  startScreenShare();
+                  setShowToolsPopover(false);
+                }}
+                className={`px-2 py-1 rounded-md font-medium inline-flex items-center gap-1 ${
+                  sourceMode === 'screen' ? 'bg-sky-600 text-white' : 'text-slate-300 hover:text-white'
+                }`}
+                title="Share App / Tab"
+              >
+                <MonitorUp className="w-3.5 h-3.5" />
+                <span>Share</span>
               </button>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 flex-1 max-w-xl">
-            <div className="flex items-center bg-slate-800 rounded-lg p-0.5 text-xs">
-              <button
-                type="button"
-                onClick={() => setSourceMode('web')}
-                className={`px-2.5 py-1 rounded-md font-medium ${
-                  sourceMode === 'web' ? 'bg-sky-600 text-white' : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                Website
-              </button>
-              <button
-                type="button"
-                onClick={startScreenShare}
-                className={`px-2.5 py-1 rounded-md font-medium inline-flex items-center gap-1 ${
-                  sourceMode === 'screen' ? 'bg-sky-600 text-white' : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                <MonitorUp className="w-3.5 h-3.5" />
-                Share App / Tab
-              </button>
-            </div>
-
-            {sourceMode === 'web' && (
+          {sourceMode === 'web' && (
+            <>
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
                   const next = normalizeUrl(urlInput);
                   setUrlInput(next);
                   setActiveUrl(next);
+                  setShowToolsPopover(false);
                 }}
-                className="flex-1 flex items-center gap-1.5"
+                className="flex items-center gap-1.5"
               >
                 <input
                   value={urlInput}
                   onChange={(e) => setUrlInput(e.target.value)}
-                  className="flex-1 bg-slate-800 border border-slate-700 rounded px-2.5 py-1 text-xs text-white focus:outline-none focus:border-sky-500"
+                  className="flex-1 min-w-0 bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-500"
                   placeholder="https://www.desmos.com/calculator"
                 />
                 <button
                   type="submit"
-                  className="px-2.5 py-1 bg-slate-700 hover:bg-slate-600 rounded text-xs font-medium"
+                  className="px-2.5 py-1.5 bg-[#155DFC] hover:bg-[#0F4CE0] rounded-lg text-xs font-semibold shrink-0"
                 >
                   Go
                 </button>
               </form>
-            )}
-          </div>
 
-          {/* Ink Controls */}
-          <div className="flex items-center gap-2">
-            {['#DC2626', '#1D4ED8', '#059669', '#D97706', '#0F172A'].map((c) => (
-              <button
-                key={c}
-                type="button"
-                onClick={() => {
-                  setErasing(false);
-                  setInteractionMode('annotate');
-                  setPenColor(c);
-                }}
-                style={{ backgroundColor: c }}
-                className={`w-5 h-5 rounded-full border-2 ${
-                  !erasing && penColor === c ? 'border-white scale-110' : 'border-transparent'
-                }`}
-                title={`Ink color ${c}`}
-              />
-            ))}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {PRESET_MATH_SITES.map((s) => (
+                  <button
+                    key={s.label}
+                    type="button"
+                    onClick={() => {
+                      setUrlInput(s.url);
+                      setActiveUrl(s.url);
+                      setShowToolsPopover(false);
+                    }}
+                    className={`px-2 py-1 border rounded-md text-xs ${
+                      activeUrl === s.url
+                        ? 'bg-blue-600 border-blue-500 text-white font-medium'
+                        : 'bg-slate-800 border-slate-700 text-slate-200 hover:border-blue-400'
+                    }`}
+                  >
+                    {s.shortLabel}
+                  </button>
+                ))}
+                <a
+                  href={activeUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="ml-auto px-2 py-1 text-slate-300 hover:text-white inline-flex items-center gap-1"
+                  title="Open site in new browser tab"
+                >
+                  <ExternalLink className="w-3 h-3" />
+                  <span>Open Tab</span>
+                </a>
+              </div>
+            </>
+          )}
 
-            {/* Discrete Pen Sizes */}
-            <div className="flex items-center gap-1 bg-slate-800 rounded-lg px-1.5 py-1">
-              {OVERLAY_SIZES.map((sz) => (
+          <div className="pt-2.5 border-t border-slate-800 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-slate-200">InkOver Pen &amp; Eraser</span>
+              <div className="flex items-center gap-1">
                 <button
-                  key={sz}
                   type="button"
                   onClick={() => {
-                    setErasing(false);
+                    setErasing(!erasing);
                     setInteractionMode('annotate');
-                    setPenWidth(sz);
                   }}
-                  className={`w-6 h-6 rounded flex items-center justify-center ${
-                    !erasing && penWidth === sz ? 'bg-[#155DFC]' : 'hover:bg-slate-700'
+                  className={`p-1.5 rounded-lg ${
+                    erasing && interactionMode === 'annotate'
+                      ? 'bg-red-600 text-white'
+                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
                   }`}
-                  title={`Pen size ${sz}px`}
+                  title="Toggle InkOver Eraser"
                 >
-                  <span
-                    className="rounded-full bg-white"
-                    style={{ width: Math.min(12, sz + 2), height: Math.min(12, sz + 2) }}
-                  />
+                  <Eraser className="w-3.5 h-3.5" />
                 </button>
-              ))}
+                <button
+                  type="button"
+                  onClick={() => setStrokes([])}
+                  className="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700"
+                  title="Clear InkOver Annotations"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                setErasing(!erasing);
-                setInteractionMode('annotate');
-              }}
-              className={`p-1.5 rounded ${
-                erasing ? 'bg-red-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-              }`}
-              title="Toggle Eraser"
-            >
-              <Eraser className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setStrokes([])}
-              className="p-1.5 rounded bg-slate-800 text-slate-300 hover:bg-slate-700"
-              title="Clear Overlay Ink"
-            >
-              <Trash2 className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={captureSnapshotToSlide}
-              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5"
-            >
-              <Camera className="w-3.5 h-3.5" />
-              Save to Slide
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-1.5 bg-slate-800 hover:bg-slate-700 rounded-lg text-slate-200"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                {['#DC2626', '#155DFC', '#059669', '#D97706', '#0F172A'].map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => {
+                      setErasing(false);
+                      setInteractionMode('annotate');
+                      setPenColor(c);
+                    }}
+                    style={{ backgroundColor: c }}
+                    className={`w-5 h-5 rounded-full border-2 shrink-0 ${
+                      !erasing && interactionMode === 'annotate' && penColor === c
+                        ? 'border-white scale-110'
+                        : 'border-slate-600/60'
+                    }`}
+                    title={`Ink color ${c}`}
+                  />
+                ))}
+              </div>
+              <div className="flex items-center gap-0.5 bg-slate-800 rounded-lg px-1 py-0.5">
+                {OVERLAY_SIZES.map((sz) => (
+                  <button
+                    key={sz}
+                    type="button"
+                    onClick={() => {
+                      setErasing(false);
+                      setInteractionMode('annotate');
+                      setPenWidth(sz);
+                    }}
+                    className={`w-6 h-6 rounded flex items-center justify-center ${
+                      !erasing && penWidth === sz ? 'bg-[#155DFC]' : 'hover:bg-slate-700'
+                    }`}
+                    title={`Pen size ${sz}px`}
+                  >
+                    <span
+                      className="rounded-full bg-white"
+                      style={{ width: Math.min(12, sz + 2), height: Math.min(12, sz + 2) }}
+                    />
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
         </div>
+      )}
 
-        {/* Sub-bar with presets & clear mode hint */}
-        {sourceMode === 'web' && (
-          <div className="px-4 py-1.5 bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 flex flex-wrap items-center gap-2 text-xs">
-            <span className="text-slate-500 dark:text-slate-400 font-medium">Math Sites:</span>
-            {PRESET_MATH_SITES.map((s) => (
-              <button
-                key={s.label}
-                type="button"
-                onClick={() => {
-                  setUrlInput(s.url);
-                  setActiveUrl(s.url);
-                }}
-                className={`px-2 py-0.5 border rounded text-xs ${
-                  activeUrl === s.url
-                    ? 'bg-blue-50 dark:bg-blue-950/70 border-blue-500 text-blue-800 dark:text-blue-200 font-medium'
-                    : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:border-blue-400'
-                }`}
-              >
-                {s.label}
-              </button>
-            ))}
-            <a
-              href={activeUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="px-2 py-0.5 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white inline-flex items-center gap-1"
-              title="If a site blocks embedding, open it in a tab and click Share App / Tab above"
-            >
-              <ExternalLink className="w-3 h-3" />
-              Open in Tab
-            </a>
-            <span
-              className={`ml-auto text-[11px] font-medium ${
-                interactionMode === 'interact' ? 'text-emerald-700 dark:text-emerald-400' : 'text-blue-700 dark:text-blue-400'
-              }`}
-            >
-              {interactionMode === 'interact'
-                ? 'Site Interaction Active — Click, scroll & type inside the page (switch to Annotate Over Site to draw)'
-                : 'Annotation Active — Draw over the page (switch to Interact with Site to click buttons)'}
-            </span>
-          </div>
+      {/* Content + Independent Ink Layer + Split Resize Shield */}
+      <div className="relative flex-1 bg-slate-100 dark:bg-slate-950 overflow-hidden">
+        {(isResizingSplit || headerDragOffset !== null) && (
+          <div className="absolute inset-0 z-30 bg-transparent cursor-col-resize" />
         )}
-
-        {/* Content + Pass-Through / Active Ink Layer */}
-        <div className="relative flex-1 bg-slate-100 dark:bg-slate-950 overflow-hidden">
-          {sourceMode === 'web' ? (
-            <iframe
-              src={activeUrl}
-              title="External Math Tool"
-              className="w-full h-full border-0 bg-white"
-              sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
-            />
-          ) : (
+        {sourceMode === 'web' ? (
+          <iframe
+            src={activeUrl}
+            title="External Math Tool"
+            className="w-full h-full border-0 bg-white"
+            sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+          />
+        ) : (
             <div className="w-full h-full bg-slate-950 flex items-center justify-center">
               {isScreenActive ? (
                 <video ref={videoRef} autoPlay playsInline className="w-full h-full object-contain" />
@@ -503,6 +721,5 @@ export function WebAnnotatorOverlay({
           />
         </div>
       </div>
-    </div>
   );
 }

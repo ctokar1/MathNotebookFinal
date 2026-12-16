@@ -12,6 +12,7 @@ import {
   LogIn,
   LogOut,
   Plus,
+  Search,
   Share2,
   Sparkles,
   Trash2,
@@ -72,9 +73,18 @@ export function LibraryModal({
   onExportPng,
 }: LibraryModalProps) {
   const [tab, setTab] = useState<'shared' | 'personal' | 'import-export'>('shared');
+  const [searchQuery, setSearchQuery] = useState('');
   const [cloudUrl, setCloudUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const filteredSharedDecks = normalizedQuery
+    ? sharedDecks.filter((d) => d.title.toLowerCase().includes(normalizedQuery))
+    : sharedDecks;
+  const filteredPersonalDecks = normalizedQuery
+    ? personalDecks.filter((d) => d.title.toLowerCase().includes(normalizedQuery))
+    : personalDecks;
 
   const handleAction = async (label: string, fn: () => Promise<unknown>) => {
     setBusyAction(label);
@@ -253,6 +263,31 @@ export function LibraryModal({
                 </div>
               </div>
 
+              {(tab === 'shared' || tab === 'personal') && user && (
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search saved presentations by title..."
+                    aria-label="Search saved presentations by title"
+                    className="w-full pl-9 pr-9 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[#155DFC] transition-colors"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded"
+                      title="Clear search"
+                      aria-label="Clear search"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              )}
+
               {loading ? (
                 <div className="py-12 text-center text-sm text-slate-500 dark:text-slate-400">Loading shared lessons...</div>
               ) : sharedDecks.length === 0 ? (
@@ -268,9 +303,22 @@ export function LibraryModal({
                     Populate 3 Starter High School Math Lessons
                   </button>
                 </div>
+              ) : filteredSharedDecks.length === 0 ? (
+                <div className="border border-dashed border-slate-300 dark:border-slate-700 rounded-xl p-8 text-center space-y-2.5">
+                  <p className="text-sm text-slate-600 dark:text-slate-300">
+                    No shared presentations match <span className="font-semibold">&ldquo;{searchQuery}&rdquo;</span>.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="px-3.5 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-medium rounded-lg"
+                  >
+                    Clear Search
+                  </button>
+                </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {sharedDecks.map((d) => (
+                  {filteredSharedDecks.map((d) => (
                     <div
                       key={d.id}
                       className="border border-slate-200 dark:border-slate-700 rounded-xl p-4 bg-white dark:bg-slate-800/60 hover:border-blue-400 dark:hover:border-blue-500 transition-colors flex flex-col justify-between gap-3"
@@ -326,6 +374,29 @@ export function LibraryModal({
                 Your private workspace. Every shared presentation you teach and annotate saves here with your own ink, student examples, and edits.
               </p>
 
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search your saved presentations by title..."
+                  aria-label="Search your saved presentations by title"
+                  className="w-full pl-9 pr-9 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[#155DFC] transition-colors"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded"
+                    title="Clear search"
+                    aria-label="Clear search"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
               {loading ? (
                 <div className="py-12 text-center text-sm text-slate-500 dark:text-slate-400">Loading your library...</div>
               ) : personalDecks.length === 0 ? (
@@ -334,9 +405,22 @@ export function LibraryModal({
                     Your personal library is empty. Save the current board or open a presentation from the Shared Library to create your personal copy.
                   </p>
                 </div>
+              ) : filteredPersonalDecks.length === 0 ? (
+                <div className="border border-dashed border-slate-300 dark:border-slate-700 rounded-xl p-8 text-center space-y-2.5">
+                  <p className="text-sm text-slate-600 dark:text-slate-300">
+                    No saved presentations match <span className="font-semibold">&ldquo;{searchQuery}&rdquo;</span>.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="px-3.5 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-medium rounded-lg"
+                  >
+                    Clear Search
+                  </button>
+                </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {personalDecks.map((d) => (
+                  {filteredPersonalDecks.map((d) => (
                     <div
                       key={d.id}
                       className="border border-slate-200 dark:border-slate-700 rounded-xl p-4 bg-white dark:bg-slate-800/60 hover:border-blue-400 dark:hover:border-blue-500 transition-colors flex flex-col justify-between gap-3"
