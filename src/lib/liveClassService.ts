@@ -14,6 +14,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
+import { decodeFromFirestore, encodeForFirestore } from './firestoreCodec';
 import type {
   Deck,
   LiveClassSession,
@@ -55,22 +56,6 @@ function sanitizeId(raw: string): string {
   return cleaned || createId('item');
 }
 
-function stripUndefinedDeep<T>(val: T): T {
-  if (Array.isArray(val)) {
-    return val.map((item) => stripUndefinedDeep(item)) as unknown as T;
-  }
-  if (val && typeof val === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
-      if (v !== undefined) {
-        out[k] = stripUndefinedDeep(v);
-      }
-    }
-    return out as T;
-  }
-  return val;
-}
-
 function buildLiveSlidePayload(slide: Slide, order: number) {
   const slideId = sanitizeId(slide.id);
   const payload: Record<string, unknown> = {
@@ -79,19 +64,19 @@ function buildLiveSlidePayload(slide: Slide, order: number) {
     title: (slide.title || `Slide ${order + 1}`).slice(0, 160),
     backgroundType: slide.backgroundType || 'blank',
     backgroundColor: (slide.backgroundColor || '#FFFFFF').slice(0, 32),
-    strokes: stripUndefinedDeep((slide.strokes || []).slice(0, 500)),
-    elements: stripUndefinedDeep((slide.elements || []).slice(0, 150)),
+    strokes: encodeForFirestore((slide.strokes || []).slice(0, 500)),
+    elements: encodeForFirestore((slide.elements || []).slice(0, 150)),
     updatedAt: serverTimestamp(),
   };
 
   if (slide.backgroundAsset && slide.backgroundAsset.length <= 540000) {
     payload.backgroundAsset = slide.backgroundAsset;
   }
-  if (typeof slide.canvasHeight === 'number') {
+  if (typeof slide.canvasHeight === 'number' && Number.isFinite(slide.canvasHeight)) {
     payload.canvasHeight = Math.max(720, Math.min(5000, Math.round(slide.canvasHeight)));
   }
   if (slide.curtain) {
-    payload.curtain = stripUndefinedDeep(slide.curtain);
+    payload.curtain = encodeForFirestore(slide.curtain);
   }
   return { slideId, payload };
 }
@@ -433,9 +418,9 @@ export function subscribeLiveSlide(
         backgroundColor: sd.backgroundColor,
         backgroundAsset: sd.backgroundAsset,
         canvasHeight: sd.canvasHeight,
-        strokes: sd.strokes || [],
-        elements: sd.elements || [],
-        curtain: sd.curtain,
+        strokes: decodeFromFirestore(sd.strokes || []),
+        elements: decodeFromFirestore(sd.elements || []),
+        curtain: decodeFromFirestore(sd.curtain),
       });
     },
     (err) => {
