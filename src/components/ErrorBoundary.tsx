@@ -21,7 +21,7 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    console.error('AxiomBoard uncaught error:', error, errorInfo);
+    console.error('InkOver uncaught error:', error, errorInfo);
   }
 
   public render() {
@@ -37,21 +37,21 @@ export class ErrorBoundary extends Component<Props, State> {
       }
 
       return (
-        <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-          <div className="max-w-lg w-full bg-white border border-slate-200 rounded-xl p-6 shadow-sm">
-            <h2 className="text-lg font-semibold text-slate-900 mb-2">
+        <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6">
+          <div className="max-w-lg w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-6 shadow-sm">
+            <h2 className="text-lg font-semibold text-slate-900 dark:text-white mb-2">
               Something interrupted the workspace
             </h2>
-            <p className="text-sm text-slate-600 mb-4 break-words">{friendlyMsg}</p>
+            <p className="text-sm text-slate-600 dark:text-slate-300 mb-4 break-words">{friendlyMsg}</p>
             <button
               type="button"
               onClick={() => {
                 this.setState({ hasError: false, errorMessage: '' });
                 window.location.reload();
               }}
-              className="px-4 py-2 text-sm font-medium bg-blue-700 text-white rounded-lg hover:bg-blue-800 transition-colors"
+              className="px-4 py-2 text-sm font-medium bg-[#155DFC] text-white rounded-lg hover:bg-[#0F4CE0] transition-colors"
             >
-              Reload Studio
+              Reload InkOver
             </button>
           </div>
         </div>

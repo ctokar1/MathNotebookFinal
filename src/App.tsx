@@ -102,13 +102,16 @@ import { VirtualMathTools, type ActiveMathToolState } from './components/Virtual
 import { WebAnnotatorOverlay } from './components/WebAnnotatorOverlay';
 import { LibraryModal } from './components/LibraryModal';
 import { InsertMediaModal, type InsertTab } from './components/InsertMediaModal';
+import { InkOverLockup } from './components/InkOverLogo';
 
-const LOCAL_STORAGE_KEY = 'axiomboard_local_deck_v1';
-const THEME_STORAGE_KEY = 'axiomboard_theme_v1';
+const LOCAL_STORAGE_KEY = 'inkover_local_deck_v1';
+const LEGACY_LOCAL_STORAGE_KEY = 'axiomboard_local_deck_v1';
+const THEME_STORAGE_KEY = 'inkover_theme_v1';
+const LEGACY_THEME_STORAGE_KEY = 'axiomboard_theme_v1';
 
 const PEN_COLORS = [
-  '#0F172A',
-  '#1D4ED8',
+  '#142033',
+  '#155DFC',
   '#059669',
   '#DC2626',
   '#D97706',
@@ -192,7 +195,8 @@ export default function App() {
   // Deck & Slide state
   const [deck, setDeck] = useState<Deck>(() => {
     try {
-      const saved = localStorage.getItem(LOCAL_STORAGE_KEY);
+      const saved =
+        localStorage.getItem(LOCAL_STORAGE_KEY) || localStorage.getItem(LEGACY_LOCAL_STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved) as Deck;
         if (parsed && Array.isArray(parsed.slides) && parsed.slides.length > 0) {
@@ -212,7 +216,7 @@ export default function App() {
   // Tooling state
   const [toolMode, setToolMode] = useState<ToolMode>('pen');
   const [penType, setPenType] = useState<PenType>('ballpoint');
-  const [penColor, setPenColor] = useState('#1D4ED8');
+  const [penColor, setPenColor] = useState('#155DFC');
   const [penSize, setPenSize] = useState(4);
   const [eraserSize, setEraserSize] = useState(22);
   const [shapeKind, setShapeKind] = useState<ShapeKind>('right-triangle');
@@ -257,7 +261,8 @@ export default function App() {
   // Modals & modes
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     try {
-      const saved = localStorage.getItem(THEME_STORAGE_KEY);
+      const saved =
+        localStorage.getItem(THEME_STORAGE_KEY) || localStorage.getItem(LEGACY_THEME_STORAGE_KEY);
       if (saved === 'dark' || saved === 'light') return saved;
     } catch {
       // ignore storage errors
@@ -284,8 +289,12 @@ export default function App() {
       const next = prev === 'dark' ? 'light' : 'dark';
       setPenColor((c) => {
         const up = c.toUpperCase();
-        if (next === 'dark' && (up === '#0F172A' || up === '#000000')) return '#F8FAFC';
-        if (next === 'light' && (up === '#F8FAFC' || up === '#FFFFFF')) return '#0F172A';
+        if (next === 'dark' && (up === '#0F172A' || up === '#142033' || up === '#000000')) {
+          return '#F8FAFC';
+        }
+        if (next === 'light' && (up === '#F8FAFC' || up === '#FFFFFF')) {
+          return '#142033';
+        }
         return c;
       });
       return next;
@@ -902,12 +911,10 @@ export default function App() {
     <div className="h-screen w-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 overflow-hidden transition-colors">
       {/* Unified Single-Row Top Bar (48px, overflow-visible so dropdowns never clip) */}
       {!presentMode && (
-        <header className="h-12 px-3 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0 z-30 overflow-visible">
+        <header className="h-12 px-3 bg-white dark:bg-[#0F172A] border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0 z-30 overflow-visible">
           {/* Left: Brand, Title, Origin Dot & Core Workspace Actions */}
-          <div className="flex items-center gap-1.5 min-w-0">
-            <span className="font-serif-math text-base font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0">
-              AxiomBoard
-            </span>
+          <div className="flex items-center gap-2 min-w-0">
+            <InkOverLockup iconClassName="w-7 h-7" />
 
             <div className="h-5 w-[1px] bg-slate-200 dark:bg-slate-700 mx-0.5 shrink-0" />
 
@@ -918,7 +925,7 @@ export default function App() {
                 isDirtyRef.current = true;
                 setDeck((prev) => ({ ...prev, title: e.target.value, updatedAtMs: Date.now() }));
               }}
-              className="text-xs font-semibold text-slate-900 dark:text-slate-100 bg-slate-50/70 dark:bg-slate-800/80 border border-transparent hover:border-slate-300 dark:hover:border-slate-600 focus:border-blue-600 focus:bg-white dark:focus:bg-slate-800 rounded-lg px-2 py-1 focus:outline-none w-28 sm:w-36 xl:w-40 truncate"
+              className="text-xs font-semibold text-[#142033] dark:text-slate-100 bg-slate-50/70 dark:bg-slate-800/80 border border-transparent hover:border-slate-300 dark:hover:border-slate-600 focus:border-[#155DFC] focus:bg-white dark:focus:bg-slate-800 rounded-lg px-2 py-1 focus:outline-none w-28 sm:w-36 xl:w-40 truncate"
               title="Edit lesson title"
             />
             <span
@@ -951,7 +958,7 @@ export default function App() {
                 className="h-8 px-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
                 title="Presentation Library & Files"
               >
-                <FolderOpen className="w-4 h-4 text-blue-700 dark:text-blue-400" />
+                <FolderOpen className="w-4 h-4 text-[#155DFC] dark:text-blue-400" />
                 <span className="hidden lg:inline">Library</span>
               </button>
               <button
@@ -960,7 +967,7 @@ export default function App() {
                 className="h-8 px-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
                 title="Insert Graph, 3D Model, Table or Activity"
               >
-                <Box className="w-4 h-4 text-sky-700 dark:text-sky-400" />
+                <Box className="w-4 h-4 text-sky-600 dark:text-sky-400" />
                 <span className="hidden xl:inline">Math Tools</span>
               </button>
               <button
@@ -969,7 +976,7 @@ export default function App() {
                 className="h-8 px-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
                 title="Ink Over External App or Webpage"
               >
-                <Globe className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+                <Globe className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                 <span className="hidden xl:inline">Ink App</span>
               </button>
             </nav>
@@ -1488,7 +1495,7 @@ export default function App() {
                 setPresentMode(true);
                 setSelectedElementId(null);
               }}
-              className="h-8 px-3 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ml-0.5"
+              className="h-8 px-3 bg-[#155DFC] hover:bg-[#0F4CE0] text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ml-0.5 shadow-xs"
             >
               <Presentation className="w-4 h-4" />
               <span>Present</span>
@@ -1501,7 +1508,7 @@ export default function App() {
       <div className="flex-1 relative flex min-h-0 overflow-hidden">
         {/* Left Drawing Toolbar (Available in BOTH Edit Mode and Present Mode!) */}
         {!isReadOnlyLink && (
-          <aside className="w-[82px] bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col items-center py-1.5 gap-0.5 z-30 shrink-0">
+          <aside className="w-[82px] bg-white dark:bg-[#0F172A] border-r border-slate-200 dark:border-slate-800 flex flex-col items-center py-1.5 gap-0.5 z-30 shrink-0">
             <ToolButton
               active={toolMode === 'select'}
               onClick={() => {
@@ -2172,7 +2179,7 @@ export default function App() {
 
           {/* Present Mode Floating Classroom Bar (Single-Row Smart-Board Controls) */}
           {presentMode && (
-            <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-40 bg-slate-900 text-white border border-slate-700 rounded-2xl shadow-2xl px-3 py-1.5 flex flex-nowrap items-center justify-center gap-1 w-max max-w-[calc(100%-1.5rem)] whitespace-nowrap">
+            <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-40 bg-[#142033]/95 backdrop-blur-sm text-white border border-slate-700/80 rounded-2xl shadow-2xl px-3 py-1.5 flex flex-nowrap items-center justify-center gap-1 w-max max-w-[calc(100%-1.5rem)] whitespace-nowrap">
               <button
                 type="button"
                 disabled={currentSlideIdx === 0}
@@ -2595,7 +2602,7 @@ export default function App() {
 
       {/* Compact Bottom Slide Strip (Edit Mode, 48px) */}
       {!presentMode && (
-        <footer className="h-12 px-3 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0 z-20">
+        <footer className="h-12 px-3 bg-white dark:bg-[#0F172A] border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0 z-20">
           <div className="flex items-center gap-2.5 min-w-0">
             {/* Bottom-Left Quick Prev / Next Navigation */}
             <div className="flex items-center gap-0.5 border border-slate-200 dark:border-slate-700 rounded-lg px-1 py-0.5 bg-slate-50 dark:bg-slate-800 shrink-0">
@@ -2717,13 +2724,13 @@ export default function App() {
                       canReorder ? 'cursor-grab active:cursor-grabbing touch-none' : ''
                     } ${
                       idx === currentSlideIdx
-                        ? 'bg-blue-700 text-white'
+                        ? 'bg-[#155DFC] text-white shadow-xs'
                         : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
                     } ${isDraggingThis ? 'opacity-45 scale-95' : ''} ${
                       isDropHere && dragSlideIdx !== null && dragSlideIdx < idx
-                        ? 'border-r-4 border-r-blue-600 ring-2 ring-blue-500/40'
+                        ? 'border-r-4 border-r-[#155DFC] ring-2 ring-blue-500/40'
                         : isDropHere && dragSlideIdx !== null && dragSlideIdx > idx
-                          ? 'border-l-4 border-l-blue-600 ring-2 ring-blue-500/40'
+                          ? 'border-l-4 border-l-[#155DFC] ring-2 ring-blue-500/40'
                           : ''
                     }`}
                   >
@@ -2747,7 +2754,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={addSlide}
-                className="h-8 px-3 bg-slate-900 dark:bg-blue-700 hover:bg-slate-800 dark:hover:bg-blue-600 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1 whitespace-nowrap"
+                className="h-8 px-3 bg-[#142033] dark:bg-[#155DFC] hover:bg-slate-800 dark:hover:bg-[#0F4CE0] text-white text-xs font-medium rounded-lg inline-flex items-center gap-1 whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Add Slide
@@ -3256,7 +3263,7 @@ function ToolButton({
       aria-label={tooltip || label}
       className={`w-16 h-[43px] rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors ${
         active
-          ? 'bg-blue-700 text-white shadow-sm'
+          ? 'bg-[#155DFC] text-white shadow-sm'
           : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
       }`}
     >

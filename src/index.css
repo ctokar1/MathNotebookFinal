@@ -8,6 +8,9 @@
     --font-serif: 'Fraunces', Georgia, serif;
     --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
     --font-hand: 'Caveat', cursive;
+    --inkover-cobalt: #155DFC;
+    --inkover-cobalt-hover: #0F4CE0;
+    --inkover-navy: #142033;
   }
 
   html,
@@ -20,7 +23,7 @@
     overflow: hidden;
     font-family: var(--font-sans);
     background-color: #f8fafc;
-    color: #0f172a;
+    color: #142033;
     -webkit-font-smoothing: antialiased;
   }
 
@@ -28,7 +31,7 @@
   html.dark body,
   html.dark #root {
     color-scheme: dark;
-    background-color: #020617;
+    background-color: #09101d;
     color: #f1f5f9;
   }
 }

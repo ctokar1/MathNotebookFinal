@@ -188,8 +188,13 @@ export function WebAnnotatorOverlay({
         <div className="px-4 py-2.5 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="flex items-center gap-2">
-              <Globe className="w-4 h-4 text-sky-400" />
-              <span className="text-sm font-semibold whitespace-nowrap">Live App & Web Ink</span>
+              <img
+                src="/icon-192.png"
+                alt=""
+                aria-hidden="true"
+                className="w-5 h-5 rounded-[22%] shrink-0"
+              />
+              <span className="text-sm font-semibold whitespace-nowrap">InkOver Live App &amp; Web</span>
             </div>
 
             {/* Primary Mode Switch: Interact vs Annotate */}
@@ -211,7 +216,7 @@ export function WebAnnotatorOverlay({
                 onClick={() => setInteractionMode('annotate')}
                 className={`px-3 py-1.5 rounded-md font-semibold inline-flex items-center gap-1.5 transition-colors ${
                   interactionMode === 'annotate'
-                    ? 'bg-blue-600 text-white shadow-sm'
+                    ? 'bg-[#155DFC] text-white shadow-sm'
                     : 'text-slate-300 hover:text-white'
                 }`}
               >
@@ -301,7 +306,7 @@ export function WebAnnotatorOverlay({
                     setPenWidth(sz);
                   }}
                   className={`w-6 h-6 rounded flex items-center justify-center ${
-                    !erasing && penWidth === sz ? 'bg-blue-600' : 'hover:bg-slate-700'
+                    !erasing && penWidth === sz ? 'bg-[#155DFC]' : 'hover:bg-slate-700'
                   }`}
                   title={`Pen size ${sz}px`}
                 >

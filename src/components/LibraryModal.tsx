@@ -89,13 +89,21 @@ export function LibraryModal({
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl w-full max-w-4xl max-h-[88vh] flex flex-col overflow-hidden">
         {/* Header */}
         <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
-          <div>
-            <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-              Teacher Presentation Library & Export
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Access shared department lessons and automatically save classroom edits to your personal library.
-            </p>
+          <div className="flex items-center gap-3">
+            <img
+              src="/icon-192.png"
+              alt=""
+              aria-hidden="true"
+              className="w-9 h-9 rounded-[22%] shadow-xs shrink-0"
+            />
+            <div>
+              <h2 className="text-lg font-semibold text-[#142033] dark:text-slate-100">
+                InkOver Presentation Library &amp; Export
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Access shared department lessons and automatically save classroom edits to your personal library.
+              </p>
+            </div>
           </div>
           <div className="flex items-center gap-3 shrink-0">
             {user ? (
@@ -117,7 +125,7 @@ export function LibraryModal({
               <button
                 type="button"
                 onClick={onSignIn}
-                className="px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5"
+                className="px-4 py-2 bg-[#155DFC] hover:bg-[#0F4CE0] text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 shadow-xs"
               >
                 <LogIn className="w-3.5 h-3.5" />
                 Sign in with Google / Gmail
@@ -386,7 +394,7 @@ export function LibraryModal({
                   Import Files to Annotate
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Upload a PDF handout/slide deck, an image diagram, or an editable <span className="font-mono-math">.axiom.json</span> board file.
+                  Upload a PDF handout/slide deck, an image diagram, or an editable <span className="font-mono-math">.inkover.json</span> board file.
                 </p>
                 <div className="space-y-2.5">
                   <label className="w-full px-4 py-2.5 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer flex items-center gap-2.5 text-xs font-medium text-slate-800 dark:text-slate-200">
@@ -442,10 +450,10 @@ export function LibraryModal({
                   </label>
                   <label className="w-full px-4 py-2.5 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer flex items-center gap-2.5 text-xs font-medium text-slate-800 dark:text-slate-200">
                     <FileJson className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
-                    <span>Load Editable Board File (.axiom.json)</span>
+                    <span>Load Editable Board File (.inkover.json)</span>
                     <input
                       type="file"
-                      accept=".json,.axiom.json"
+                      accept=".json,.inkover.json,.axiom.json"
                       className="hidden"
                       onChange={(e) => {
                         const f = e.target.files?.[0];
@@ -479,8 +487,8 @@ export function LibraryModal({
                     onClick={onExportJson}
                     className="w-full px-4 py-2.5 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 rounded-lg flex items-center gap-2.5 text-xs font-medium"
                   >
-                    <FileJson className="w-4 h-4 text-blue-700 dark:text-blue-400" />
-                    <span>Download Editable Board File (.axiom.json)</span>
+                    <FileJson className="w-4 h-4 text-[#155DFC] dark:text-blue-400" />
+                    <span>Download Editable Board File (.inkover.json)</span>
                   </button>
                   <button
                     type="button"

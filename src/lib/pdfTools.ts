@@ -515,7 +515,7 @@ export async function exportDeckToPdf(deck: Deck): Promise<void> {
     pdf.addImage(imgData, 'JPEG', 0, 0, 1280, slideH);
   }
 
-  const safeName = deck.title.replace(/[^a-z0-9\-_]+/gi, '_').slice(0, 60) || 'AxiomBoard_Lesson';
+  const safeName = deck.title.replace(/[^a-z0-9\-_]+/gi, '_').slice(0, 60) || 'InkOver_Lesson';
   pdf.save(`${safeName}.pdf`);
 }
 
@@ -534,7 +534,7 @@ export function exportDeckAsEditableJson(deck: Deck): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `${deck.title.replace(/[^a-z0-9\-_]+/gi, '_').slice(0, 60) || 'lesson'}.axiom.json`;
+  a.download = `${deck.title.replace(/[^a-z0-9\-_]+/gi, '_').slice(0, 60) || 'lesson'}.inkover.json`;
   a.click();
   URL.revokeObjectURL(url);
 }
@@ -543,7 +543,7 @@ export async function importDeckFromJsonFile(file: File): Promise<Deck> {
   const text = await file.text();
   const parsed = JSON.parse(text) as Deck;
   if (!parsed || !Array.isArray(parsed.slides) || parsed.slides.length === 0) {
-    throw new Error('Invalid .axiom.json presentation file.');
+    throw new Error('Invalid InkOver board (.inkover.json) file.');
   }
   return {
     ...parsed,
