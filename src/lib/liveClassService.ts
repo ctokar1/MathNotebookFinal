@@ -184,28 +184,80 @@ export async function startLiveBroadcast(
     const classRef = doc(db, 'live_classes', code);
     const existingClassSnap = await getDoc(classRef);
 
-    // Sync slides first so students reading activeSlideId immediately find the latest slide
-    const existingSlidesSnap = await getDocs(collection(db, 'live_classes', code, 'slides'));
-    const batch = writeBatch(db);
+    // Ensure parent live_classes/{code} document exists FIRST so subcollection slide rules
+    // (which verify hostUid via get(/live_classes/{code})) pass on the teacher's first broadcast.
+    if (!existingClassSnap.exists()) {
+      await setDoc(classRef, {
+        classCode: code,
+        hostUid: user.uid,
+        hostName,
+        deckId,
+        deckTitle,
+        isActive: false,
+        pacingMode: 'teacher',
+        activeSlideIndex: boundedIdx,
+        activeSlideId,
+        slideCount: Math.max(1, safeSlides.length),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    const existingSlidesSnap = existingClassSnap.exists()
+      ? await getDocs(collection(db, 'live_classes', code, 'slides'))
+      : null;
+
     const keepIds = new Set<string>();
+    const pendingOps: Array<
+      | { type: 'set'; slideId: string; payload: Record<string, unknown>; approxBytes: number }
+      | { type: 'delete'; ref: (typeof existingSlidesSnap extends null ? never : NonNullable<typeof existingSlidesSnap>['docs'][number]['ref']); approxBytes: number }
+    > = [];
 
     safeSlides.forEach((slide, idx) => {
       const { slideId, payload } = buildLiveSlidePayload(slide, idx);
       keepIds.add(slideId);
-      batch.set(doc(db, 'live_classes', code, 'slides', slideId), payload);
+      const assetLen = typeof payload.backgroundAsset === 'string' ? payload.backgroundAsset.length : 0;
+      pendingOps.push({
+        type: 'set',
+        slideId,
+        payload,
+        approxBytes: assetLen + 4096,
+      });
     });
 
-    existingSlidesSnap.docs.forEach((d) => {
-      if (!keepIds.has(d.id)) {
-        batch.delete(d.ref);
+    if (existingSlidesSnap) {
+      existingSlidesSnap.docs.forEach((d) => {
+        if (!keepIds.has(d.id)) {
+          pendingOps.push({ type: 'delete', ref: d.ref, approxBytes: 512 });
+        }
+      });
+    }
+
+    let currentBatch = writeBatch(db);
+    let opCount = 0;
+    let batchBytes = 0;
+
+    for (const op of pendingOps) {
+      if (opCount >= 15 || (opCount > 0 && batchBytes + op.approxBytes > 3_000_000)) {
+        await currentBatch.commit();
+        currentBatch = writeBatch(db);
+        opCount = 0;
+        batchBytes = 0;
       }
-    });
+      if (op.type === 'set') {
+        currentBatch.set(doc(db, 'live_classes', code, 'slides', op.slideId), op.payload);
+      } else {
+        currentBatch.delete(op.ref);
+      }
+      opCount += 1;
+      batchBytes += op.approxBytes;
+    }
 
-    await batch.commit();
+    if (opCount > 0) {
+      await currentBatch.commit();
+    }
 
-    const sessionPayload: Record<string, unknown> = {
-      classCode: code,
-      hostUid: user.uid,
+    await updateDoc(classRef, {
       hostName,
       deckId,
       deckTitle,
@@ -214,13 +266,8 @@ export async function startLiveBroadcast(
       activeSlideIndex: boundedIdx,
       activeSlideId,
       slideCount: Math.max(1, safeSlides.length),
-      createdAt: existingClassSnap.exists()
-        ? existingClassSnap.data()?.createdAt || serverTimestamp()
-        : serverTimestamp(),
       updatedAt: serverTimestamp(),
-    };
-
-    await setDoc(classRef, sessionPayload);
+    });
 
     return {
       classCode: code,
