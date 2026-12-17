@@ -454,7 +454,7 @@ export default function App() {
       const leftEdge = rect ? rect.left + leftToolbarPx : leftToolbarPx;
       const rightEdge = rect ? rect.right - rightToolbarPx : window.innerWidth - rightToolbarPx;
       const span = Math.max(300, rightEdge - leftEdge);
-      const zone = Math.min(260, Math.max(150, span * 0.25));
+      const zone = Math.min(64, Math.max(36, span * 0.055));
 
       if (clientX <= leftEdge + zone && (includeToolbarZone || clientX >= leftEdge - 20)) {
         return 'left';
@@ -4109,17 +4109,14 @@ export default function App() {
           <div
             style={
               inkOverMarginPreview === 'left'
-                ? { left: leftToolbarPx, width: `${inkOverSplitPct}%` }
-                : { right: rightToolbarPx, width: `${inkOverSplitPct}%` }
+                ? { left: leftToolbarPx + 8, width: 96 }
+                : { right: rightToolbarPx + 8, width: 96 }
             }
-            className="pointer-events-none absolute top-0 bottom-0 z-50 border-2 border-dashed border-[#155DFC] bg-[#155DFC]/12 backdrop-blur-[1px] flex items-center justify-center p-4"
+            className="pointer-events-none absolute top-3 bottom-3 z-50 rounded-2xl border-2 border-dashed border-[#155DFC] bg-[#155DFC]/14 backdrop-blur-[1px] flex items-center justify-center p-2"
           >
-            <div className="bg-[#142033]/95 text-white border border-blue-400/50 rounded-2xl shadow-2xl px-4 py-3 text-center space-y-1">
-              <div className="text-xs font-semibold text-blue-300 uppercase tracking-wider">
-                Split Margin Dock
-              </div>
-              <div className="text-sm font-semibold">
-                Drop here to lock InkOver to the {inkOverMarginPreview} margin
+            <div className="bg-[#142033]/95 text-white border border-blue-400/50 rounded-xl shadow-lg px-2.5 py-2 text-center">
+              <div className="text-[11px] font-semibold leading-tight">
+                Dock {inkOverMarginPreview === 'left' ? 'Left' : 'Right'}
               </div>
             </div>
           </div>

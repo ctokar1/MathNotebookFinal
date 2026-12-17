@@ -232,14 +232,15 @@ export function WebAnnotatorOverlay({
     const startY = e.clientY;
     let dragging = false;
 
-    const getHoverSide = (clientX: number, dx: number): InkOverDockSide | null => {
+    const getHoverSide = (clientX: number, _dx: number): InkOverDockSide | null => {
+      const edgeZone = Math.min(96, Math.max(48, window.innerWidth * 0.08));
       if (layoutMode === 'overlay') {
-        if (clientX <= window.innerWidth * 0.34 || dx < -130) return 'left';
-        if (clientX >= window.innerWidth * 0.66 || dx > 130) return 'right';
+        if (clientX <= edgeZone) return 'left';
+        if (clientX >= window.innerWidth - edgeZone) return 'right';
         return null;
       }
-      if (dockSide === 'left' && clientX >= window.innerWidth * 0.68) return 'right';
-      if (dockSide === 'right' && clientX <= window.innerWidth * 0.32) return 'left';
+      if (dockSide === 'left' && clientX >= window.innerWidth - edgeZone) return 'right';
+      if (dockSide === 'right' && clientX <= edgeZone) return 'left';
       return null;
     };
 
@@ -326,7 +327,7 @@ export function WebAnnotatorOverlay({
           </span>
         </div>
 
-        {/* Primary Mode Switch: Interact vs Annotate */}
+        {/* Primary Mode Switch: Interact vs Annotate vs Eraser */}
         <div className="flex items-center bg-slate-800 rounded-lg p-0.5 text-xs border border-slate-700 shrink-0">
           <button
             type="button"
@@ -343,9 +344,12 @@ export function WebAnnotatorOverlay({
           </button>
           <button
             type="button"
-            onClick={() => setInteractionMode('annotate')}
+            onClick={() => {
+              setErasing(false);
+              setInteractionMode('annotate');
+            }}
             className={`px-2 py-1 rounded-md font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap ${
-              interactionMode === 'annotate'
+              interactionMode === 'annotate' && !erasing
                 ? 'bg-[#155DFC] text-white shadow-sm'
                 : 'text-slate-300 hover:text-white'
             }`}
@@ -353,6 +357,23 @@ export function WebAnnotatorOverlay({
           >
             <PenLine className="w-3.5 h-3.5" />
             <span>{isDocked ? 'Annotate' : 'Annotate Over Site'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setErasing(true);
+              setInteractionMode('annotate');
+            }}
+            className={`px-1.5 sm:px-2 py-1 rounded-md font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap ${
+              interactionMode === 'annotate' && erasing
+                ? 'bg-red-600 text-white shadow-sm'
+                : 'text-slate-300 hover:text-white'
+            }`}
+            title="Quick switch to InkOver Eraser"
+            aria-label="InkOver Eraser"
+          >
+            <Eraser className="w-3.5 h-3.5" />
+            {!isDocked && <span>Erase</span>}
           </button>
         </div>
 

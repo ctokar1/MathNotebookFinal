@@ -126,7 +126,8 @@ interface ElementMoveDrag {
   currentDy: number;
   moved: boolean;
   velSamples: VelocitySample[];
-  openTextEditOnTap?: boolean;
+  pointerId?: number;
+  captured?: boolean;
   startClientX?: number;
   startClientY?: number;
 }
@@ -511,6 +512,7 @@ export function WhiteboardCanvas({
   const [interactiveWebframeId, setInteractiveWebframeId] = useState<string | null>(null);
   const [draggingWebframeId, setDraggingWebframeId] = useState<string | null>(null);
   const hasPushedTextUndoRef = useRef<string | null>(null);
+  const cleanedEmptyTextIdsRef = useRef<Set<string>>(new Set());
   const [spacePressed, setSpacePressed] = useState(false);
   const hasAutoFitRef = useRef(false);
   const [copiedEntry, setCopiedEntry] = useState<CopiedElementEntry | null>(() => sharedCopiedElement);
@@ -525,6 +527,12 @@ export function WhiteboardCanvas({
   } | null>(null);
 
   const dragElRef = useRef<ElementMoveDrag | ElementHandleDrag | null>(null);
+  const lastElementTapRef = useRef<{
+    id: string;
+    time: number;
+    clientX: number;
+    clientY: number;
+  } | null>(null);
   const dragStrokesRef = useRef<StrokesDragState | null>(null);
   const committingStrokesOffsetRef = useRef<{ ids: Set<string>; dx: number; dy: number } | null>(null);
   const throwAnimRef = useRef<ActiveThrow | null>(null);
@@ -1528,7 +1536,7 @@ export function WhiteboardCanvas({
   );
 
   const beginElementMoveDrag = useCallback(
-    (e: React.PointerEvent, el: BoardElement, options?: { openTextEditOnTap?: boolean }) => {
+    (e: React.PointerEvent, el: BoardElement) => {
       if (el.locked) return;
       const isLine = el.kind === 'shape' && isLineShapeKind(el.shapeKind);
       let caughtDx = 0;
@@ -1549,11 +1557,6 @@ export function WhiteboardCanvas({
       if (el.kind === 'webframe') {
         setDraggingWebframeId(el.id);
       }
-      try {
-        containerRef.current?.setPointerCapture(e.pointerId);
-      } catch {
-        // ignore synthetic pointer capture failure
-      }
       const wPt = screenToWorld(e.clientX, e.clientY, false);
       const bounds = getElementBoundsDeltaLimits(el, pageHeight);
       dragElRef.current = {
@@ -1572,7 +1575,8 @@ export function WhiteboardCanvas({
         currentDy: caughtDy,
         moved: Math.abs(caughtDx) > 0.5 || Math.abs(caughtDy) > 0.5,
         velSamples: [{ x: wPt.x, y: wPt.y, t: performance.now() }],
-        openTextEditOnTap: options?.openTextEditOnTap,
+        pointerId: e.pointerId,
+        captured: false,
         startClientX: e.clientX,
         startClientY: e.clientY,
       };
@@ -1637,10 +1641,34 @@ export function WhiteboardCanvas({
       return;
     }
 
+    const exitActiveTextEdit = () => {
+      if (!editingTextId) return;
+      const targetId = editingTextId;
+      const activeEl = latestSlideRef.current.elements.find((item) => item.id === targetId);
+      if (
+        activeEl &&
+        activeEl.kind === 'text' &&
+        activeEl.text.trim() === '' &&
+        !cleanedEmptyTextIdsRef.current.has(targetId)
+      ) {
+        cleanedEmptyTextIdsRef.current.add(targetId);
+        onChangeSlide(
+          (prev) => ({
+            ...prev,
+            elements: prev.elements.filter((item) => item.id !== targetId),
+          }),
+          false,
+        );
+      }
+      hasPushedTextUndoRef.current = null;
+      setEditingTextId(null);
+      editingTextareaRef.current?.blur();
+    };
+
     if ((effectiveTool === 'select' || e.altKey) && !isBroadPalm) {
       const hitEl = findTopElementAtWorldPoint(worldPt);
       if (hitEl && editingTextId !== hitEl.id) {
-        setEditingTextId(null);
+        exitActiveTextEdit();
         onSelectStrokes?.([]);
         onSelectElement(hitEl.id);
         if (!hitEl.locked) {
@@ -1652,6 +1680,13 @@ export function WhiteboardCanvas({
 
     if (effectiveTool !== 'select') {
       commitActiveThrow();
+      // First click off any selected/edited item only unselects it; next click performs the tool action
+      if (editingTextId || selectedElementId || selectedStrokeIds.length > 0) {
+        exitActiveTextEdit();
+        onSelectElement(null);
+        onSelectStrokes?.([]);
+        return;
+      }
     }
 
     if (effectiveTool === 'select') {
@@ -1720,8 +1755,15 @@ export function WhiteboardCanvas({
       }
 
       commitActiveThrow();
+      const hadActiveSelection = Boolean(
+        editingTextId || selectedElementId || selectedStrokeIds.length > 0,
+      );
+      exitActiveTextEdit();
       onSelectElement(null);
       onSelectStrokes?.([]);
+      if (hadActiveSelection) {
+        return;
+      }
       try {
         (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
       } catch {
@@ -1734,11 +1776,6 @@ export function WhiteboardCanvas({
 
     if (effectiveTool === 'text') {
       e.preventDefault();
-      // If currently editing a text box, clicking outside commits it first without spawning a duplicate
-      if (editingTextId) {
-        setEditingTextId(null);
-        return;
-      }
       const newTextId = createId('txt');
       onChangeSlide(
         (prev) => ({
@@ -1844,13 +1881,20 @@ export function WhiteboardCanvas({
 
       if (d.mode === 'move') {
         if (
-          d.openTextEditOnTap &&
           !d.moved &&
           d.startClientX !== undefined &&
           d.startClientY !== undefined &&
-          Math.hypot(e.clientX - d.startClientX, e.clientY - d.startClientY) < 5
+          Math.hypot(e.clientX - d.startClientX, e.clientY - d.startClientY) < 4
         ) {
           return;
+        }
+        if (!d.captured && d.pointerId !== undefined) {
+          d.captured = true;
+          try {
+            containerRef.current?.setPointerCapture(d.pointerId);
+          } catch {
+            // ignore synthetic pointer capture failure
+          }
         }
         const movedEl = latestSlideRef.current.elements.find((item) => item.id === d.id);
         const isWebframe = movedEl?.kind === 'webframe';
@@ -2115,15 +2159,34 @@ export function WhiteboardCanvas({
       onWebframeDragMoveRef.current?.(null);
 
       if (d.mode === 'move') {
-        if (d.openTextEditOnTap && !d.moved && e.type !== 'pointercancel') {
+        const tapEl = latestSlideRef.current.elements.find((item) => item.id === d.id);
+        if (!d.moved && e.type !== 'pointercancel') {
           applyElementDomTransform(d.id, 0, 0, d.origRot);
-          setEditingTextId(d.id);
-        } else {
-          const droppedEl = latestSlideRef.current.elements.find((item) => item.id === d.id);
+          const now = performance.now();
+          const prevTap = lastElementTapRef.current;
           if (
-            droppedEl?.kind === 'webframe' &&
+            prevTap &&
+            prevTap.id === d.id &&
+            now - prevTap.time < 420 &&
+            Math.hypot(e.clientX - prevTap.clientX, e.clientY - prevTap.clientY) < 12 &&
+            tapEl?.kind === 'text'
+          ) {
+            lastElementTapRef.current = null;
+            setEditingTextId(d.id);
+          } else {
+            lastElementTapRef.current = {
+              id: d.id,
+              time: now,
+              clientX: e.clientX,
+              clientY: e.clientY,
+            };
+          }
+        } else {
+          lastElementTapRef.current = null;
+          if (
+            tapEl?.kind === 'webframe' &&
             e.type !== 'pointercancel' &&
-            onWebframeDropToMarginRef.current?.(droppedEl.id, droppedEl.url, droppedEl.title, e.clientX)
+            onWebframeDropToMarginRef.current?.(tapEl.id, tapEl.url, tapEl.title, e.clientX)
           ) {
             applyElementDomTransform(d.id, 0, 0, d.origRot);
           } else {
@@ -2569,14 +2632,13 @@ export function WhiteboardCanvas({
                     e.stopPropagation();
                     return;
                   }
+                  setEditingTextId(null);
                   e.stopPropagation();
                   e.preventDefault();
                   onSelectStrokes?.([]);
                   onSelectElement(el.id);
                   if (!el.locked) {
-                    beginElementMoveDrag(e, el, { openTextEditOnTap: true });
-                  } else {
-                    setEditingTextId(el.id);
+                    beginElementMoveDrag(e, el);
                   }
                   return;
                 }
@@ -2636,6 +2698,10 @@ export function WhiteboardCanvas({
                       onKeyDown={(e) => {
                         if (e.key === 'Escape') {
                           e.stopPropagation();
+                          if (el.text.trim() === '' && !cleanedEmptyTextIdsRef.current.has(el.id)) {
+                            cleanedEmptyTextIdsRef.current.add(el.id);
+                            deleteElement(el.id);
+                          }
                           setEditingTextId(null);
                         }
                       }}
@@ -2645,7 +2711,8 @@ export function WhiteboardCanvas({
                         updateElement(el.id, { text: e.target.value }, shouldPush);
                       }}
                       onBlur={() => {
-                        if (el.text.trim() === '') {
+                        if (el.text.trim() === '' && !cleanedEmptyTextIdsRef.current.has(el.id)) {
+                          cleanedEmptyTextIdsRef.current.add(el.id);
                           deleteElement(el.id);
                         }
                         hasPushedTextUndoRef.current = null;
@@ -2924,7 +2991,7 @@ export function WhiteboardCanvas({
         {!readOnly &&
           slide.elements.map((el) => {
             const isSelected = selectedElementId === el.id;
-            if (el.locked && !isSelected) return null;
+            if (!isSelected) return null;
 
             const isLine = el.kind === 'shape' && isLineShapeKind(el.shapeKind);
             const boxLeft = isLine ? Math.min(el.x, el.x + el.w) : el.x;
@@ -2956,8 +3023,8 @@ export function WhiteboardCanvas({
                 }}
                 className="pointer-events-none absolute"
               >
-                {/* Direct Move Grip: always reachable in Pen, Shape, Text, Eraser, Laser, Pan, or Select */}
-                {!el.locked && editingTextId !== el.id && (
+                {/* Direct Move Grip: shown only when selected so unselected items stay clean */}
+                {isSelected && !el.locked && editingTextId !== el.id && (
                   <button
                     type="button"
                     aria-label={`Move ${getElementKindLabel(el)}`}
@@ -2984,12 +3051,8 @@ export function WhiteboardCanvas({
                         setEditingTextId(el.id);
                       }
                     }}
-                    title={`Drag to move ${getElementKindLabel(el).toLowerCase()} (without switching tools)`}
-                    className={`pointer-events-auto absolute w-6 h-6 rounded-full flex items-center justify-center shadow-sm border transition-all cursor-move touch-none ${
-                      isSelected
-                        ? 'bg-blue-600 text-white border-white shadow-md z-30 opacity-100 scale-105'
-                        : 'bg-white/90 dark:bg-slate-800/90 text-slate-600 dark:text-slate-200 border-slate-300 dark:border-slate-600 opacity-55 hover:opacity-100 hover:scale-110 hover:border-blue-600 hover:text-blue-600 z-20'
-                    }`}
+                    title={`Drag to move ${getElementKindLabel(el).toLowerCase()}`}
+                    className="pointer-events-auto absolute w-6 h-6 rounded-full flex items-center justify-center bg-blue-600 text-white border border-white shadow-md z-30 transition-transform hover:scale-105 cursor-move touch-none"
                   >
                     <Move className="w-3.5 h-3.5" />
                   </button>
@@ -3002,7 +3065,7 @@ export function WhiteboardCanvas({
                       className={`pointer-events-none absolute inset-0 ${
                         isLine
                           ? 'ring-1 ring-blue-400/60 rounded'
-                          : 'ring-2 ring-blue-600 ring-offset-2 rounded-lg'
+                          : 'ring-2 ring-blue-600 rounded-lg'
                       }`}
                     />
 
@@ -3061,35 +3124,6 @@ export function WhiteboardCanvas({
                       onPointerDown={(e) => e.stopPropagation()}
                       className="pointer-events-auto absolute -top-11 right-0 flex items-center gap-1 bg-slate-900 text-white rounded-xl px-2 py-1 shadow-md text-xs z-30 border border-slate-700/80 whitespace-nowrap"
                     >
-                      {!el.locked && (
-                        <button
-                          type="button"
-                          onPointerDown={(e) => {
-                            if (e.button === 2) return;
-                            e.stopPropagation();
-                            e.preventDefault();
-                            setContextMenu(null);
-                            setEditingTextId(null);
-                            beginElementMoveDrag(e, el);
-                          }}
-                          className="px-2 py-1 hover:bg-slate-700 rounded-lg inline-flex items-center gap-1 font-medium cursor-move touch-none"
-                          title="Drag to move"
-                        >
-                          <Move className="w-3.5 h-3.5" />
-                          Move
-                        </button>
-                      )}
-                      {el.kind === 'text' && editingTextId !== el.id && (
-                        <button
-                          type="button"
-                          onClick={() => setEditingTextId(el.id)}
-                          className="px-2 py-1 hover:bg-slate-700 rounded-lg inline-flex items-center gap-1 font-medium"
-                          title="Edit text"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                          Edit
-                        </button>
-                      )}
                       <button
                         type="button"
                         onClick={() => copyElementById(el.id)}
@@ -3244,9 +3278,11 @@ export function WhiteboardCanvas({
                                   origFontSize: el.fontSize,
                                 };
                               }}
-                              className="pointer-events-auto absolute top-1/2 -right-2 -translate-y-1/2 w-3.5 h-9 rounded-full bg-white border-2 border-blue-700 shadow-md cursor-ew-resize z-30"
-                              title="Drag right edge to make text box longer/shorter (keeps font size)"
-                            />
+                              className="pointer-events-auto absolute top-1/2 right-0 translate-x-1/2 -translate-y-1/2 w-5 h-8 flex items-center justify-center cursor-ew-resize z-30 group"
+                              title="Drag right edge to resize text box width"
+                            >
+                              <span className="w-[3px] h-4 rounded-full bg-white border border-blue-600 shadow-xs group-hover:w-1 group-hover:h-5 group-hover:bg-blue-600 transition-all" />
+                            </button>
                             <button
                               type="button"
                               aria-label="Resize text box height"
@@ -3268,15 +3304,17 @@ export function WhiteboardCanvas({
                                   origFontSize: el.fontSize,
                                 };
                               }}
-                              className="pointer-events-auto absolute -bottom-2 left-1/2 -translate-x-1/2 w-9 h-3.5 rounded-full bg-white border-2 border-blue-700 shadow-md cursor-ns-resize z-30"
-                              title="Drag bottom edge to make text box taller/shorter (keeps font size)"
-                            />
+                              className="pointer-events-auto absolute bottom-0 left-1/2 -translate-x-1/2 translate-y-1/2 w-8 h-5 flex items-center justify-center cursor-ns-resize z-30 group"
+                              title="Drag bottom edge to resize text box height"
+                            >
+                              <span className="h-[3px] w-4 rounded-full bg-white border border-blue-600 shadow-xs group-hover:h-1 group-hover:w-5 group-hover:bg-blue-600 transition-all" />
+                            </button>
                           </>
                         )}
 
                         <button
                           type="button"
-                          aria-label={el.kind === 'text' ? 'Drag corner to resize text size' : 'Resize element'}
+                          aria-label={el.kind === 'text' ? 'Drag corner to scale text' : 'Drag corner to scale'}
                           onPointerDown={(e) => {
                             e.stopPropagation();
                             hasPushedDragUndoRef.current = false;
@@ -3297,12 +3335,12 @@ export function WhiteboardCanvas({
                           }}
                           title={
                             el.kind === 'text'
-                              ? 'Drag corner to scale text font size'
-                              : 'Drag corner to resize'
+                              ? 'Drag corner to scale text'
+                              : 'Drag corner to scale'
                           }
-                          className="pointer-events-auto absolute -bottom-3 -right-3 w-7 h-7 rounded-full bg-blue-700 border-2 border-white shadow-md cursor-nwse-resize flex items-center justify-center z-30"
+                          className="pointer-events-auto absolute bottom-0 right-0 translate-x-1/2 translate-y-1/2 w-6 h-6 flex items-center justify-center cursor-nwse-resize z-30 group"
                         >
-                          <Move className="w-3.5 h-3.5 text-white" />
+                          <span className="w-3 h-3 rounded-[3px] bg-white border-2 border-blue-600 shadow-sm group-hover:scale-115 group-hover:bg-blue-600 transition-all" />
                         </button>
                       </>
                     )}
