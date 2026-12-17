@@ -122,7 +122,7 @@ import {
 } from './components/WebAnnotatorOverlay';
 import { LibraryModal } from './components/LibraryModal';
 import { InsertMediaModal, type InsertTab } from './components/InsertMediaModal';
-import { DesmosIcon, InkOverLockup } from './components/InkOverLogo';
+import { DesmosIcon, InkOverIcon, InkOverLockup } from './components/InkOverLogo';
 import { LiveBroadcastModal } from './components/LiveBroadcastModal';
 import { StudentJoinModal, type JoinedStudentConnection } from './components/StudentJoinModal';
 import { StudentLiveViewer } from './components/StudentLiveViewer';
@@ -385,7 +385,8 @@ export default function App() {
   const leftToolbarPx =
     !isReadOnlyLink && toolbarConfig.location === 'left' ? verticalToolbarWidth : 0;
   const rightToolbarPx =
-    !isReadOnlyLink && toolbarConfig.location === 'right' ? verticalToolbarWidth : 0;
+    (!isReadOnlyLink && toolbarConfig.location === 'right' ? verticalToolbarWidth : 0) +
+    (presentMode ? verticalToolbarWidth : 0);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -2759,13 +2760,114 @@ export default function App() {
           />
         );
 
+        const renderSideSlideNav = (horizontalLayout = false) =>
+          horizontalLayout ? (
+            <div className="flex items-center gap-0.5 px-1 shrink-0">
+              <button
+                type="button"
+                disabled={currentSlideIdx === 0}
+                onClick={() => setCurrentSlideIdx((i) => Math.max(0, i - 1))}
+                className={`p-1 rounded-md transition-colors disabled:opacity-30 disabled:pointer-events-none ${
+                  isDarkToolbar
+                    ? 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
+                }`}
+                title="Previous Slide"
+                aria-label="Previous Slide"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+              </button>
+              <span
+                className={`text-[10px] font-mono-math font-semibold tabular-nums px-0.5 ${
+                  isDarkToolbar ? 'text-slate-300' : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {currentSlideIdx + 1}/{deck.slides.length}
+              </span>
+              <button
+                type="button"
+                disabled={currentSlideIdx >= deck.slides.length - 1}
+                onClick={() =>
+                  setCurrentSlideIdx((i) => Math.min(deck.slides.length - 1, i + 1))
+                }
+                className={`p-1 rounded-md transition-colors disabled:opacity-30 disabled:pointer-events-none ${
+                  isDarkToolbar
+                    ? 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
+                }`}
+                title="Next Slide"
+                aria-label="Next Slide"
+              >
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ) : (
+            <div className="w-full px-1 flex flex-col items-center gap-0.5 shrink-0">
+              <div className="flex items-center justify-center gap-0.5 w-full">
+                <button
+                  type="button"
+                  disabled={currentSlideIdx === 0}
+                  onClick={() => setCurrentSlideIdx((i) => Math.max(0, i - 1))}
+                  className={`p-1 rounded-md transition-colors disabled:opacity-30 disabled:pointer-events-none ${
+                    isDarkToolbar
+                      ? 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                  title="Previous Slide"
+                  aria-label="Previous Slide"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={currentSlideIdx >= deck.slides.length - 1}
+                  onClick={() =>
+                    setCurrentSlideIdx((i) => Math.min(deck.slides.length - 1, i + 1))
+                  }
+                  className={`p-1 rounded-md transition-colors disabled:opacity-30 disabled:pointer-events-none ${
+                    isDarkToolbar
+                      ? 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                  title="Next Slide"
+                  aria-label="Next Slide"
+                >
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <span
+                className={`text-[9px] font-mono-math font-semibold tabular-nums leading-none ${
+                  isDarkToolbar ? 'text-slate-400' : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                {currentSlideIdx + 1}/{deck.slides.length}
+              </span>
+            </div>
+          );
+
         const renderSideAside = (side: 'left' | 'right') => (
           <aside
             style={{ width: verticalToolbarWidth }}
-            className={`${side === 'left' ? 'order-1 border-r' : 'order-5 border-l'} ${surfaceClasses} flex flex-col items-center py-1.5 gap-0.5 z-30 shrink-0 ${
-              toolbarConfig.alignCenter ? 'justify-center' : 'justify-start'
-            }`}
+            className={`${side === 'left' ? 'order-1 border-r' : 'order-5 border-l'} ${surfaceClasses} flex flex-col items-center justify-start py-1.5 gap-0.5 z-30 shrink-0`}
           >
+            {presentMode && side === 'left' && (
+              <div
+                className="pt-1 pb-1 pointer-events-none select-none shrink-0 flex items-center justify-center"
+                aria-label="InkOver"
+              >
+                <InkOverIcon
+                  className={
+                    toolbarConfig.size === 'compact'
+                      ? 'w-7 h-7'
+                      : toolbarConfig.size === 'large'
+                        ? 'w-9 h-9'
+                        : 'w-8 h-8'
+                  }
+                  variant="brand"
+                />
+              </div>
+            )}
+            {toolbarConfig.alignCenter && <div className="flex-1" />}
             {toolbarConfig.tools.map((id) => renderToolbarButton(id))}
             <div
               className={`w-10 h-[1px] my-0.5 ${
@@ -2773,6 +2875,465 @@ export default function App() {
               }`}
             />
             {customizeButton}
+            <div
+              className={`w-10 h-[1px] my-0.5 ${
+                isDarkToolbar ? 'bg-slate-700' : 'bg-slate-200 dark:bg-slate-700'
+              }`}
+            />
+            {renderSideSlideNav(false)}
+            {toolbarConfig.alignCenter && <div className="flex-1" />}
+          </aside>
+        );
+
+        const presentColorBtnSizeClass =
+          toolbarConfig.size === 'compact'
+            ? toolbarConfig.showLabels
+              ? 'w-13 h-[34px] gap-0.5'
+              : 'w-9 h-9'
+            : toolbarConfig.size === 'large'
+              ? toolbarConfig.showLabels
+                ? 'w-[84px] h-[52px] gap-1'
+                : 'w-14 h-14'
+              : toolbarConfig.showLabels
+                ? 'w-16 h-[40px] gap-0.5'
+                : 'w-11 h-11';
+        const presentColorDotClass =
+          toolbarConfig.size === 'compact'
+            ? 'w-4 h-4'
+            : toolbarConfig.size === 'large'
+              ? 'w-6 h-6'
+              : 'w-5 h-5';
+        const presentLabelClass =
+          toolbarConfig.size === 'compact'
+            ? 'text-[10px] font-semibold leading-none'
+            : toolbarConfig.size === 'large'
+              ? 'text-xs font-semibold leading-none'
+              : 'text-[11px] font-semibold leading-none';
+
+        const renderPresentSideAside = () => (
+          <aside
+            style={{ width: verticalToolbarWidth }}
+            aria-label="Present Mode Toolbar"
+            className={`order-6 border-l ${surfaceClasses} flex flex-col items-center py-1.5 gap-0.5 z-30 shrink-0 ${
+              toolbarConfig.alignCenter ? 'justify-center' : 'justify-start'
+            }`}
+          >
+            {isReadOnlyLink && (
+              <>
+                {renderSideSlideNav(false)}
+                <div
+                  className={`w-10 h-[1px] my-0.5 ${
+                    isDarkToolbar ? 'bg-slate-700' : 'bg-slate-200 dark:bg-slate-700'
+                  }`}
+                />
+              </>
+            )}
+
+            {!isReadOnlyLink && (
+              <>
+                <ToolButton
+                  size={toolbarConfig.size}
+                  showLabel={toolbarConfig.showLabels}
+                  horizontal={false}
+                  isDarkSurface={isDarkToolbar}
+                  active={false}
+                  disabled={undoStack.length === 0}
+                  onClick={handleUndo}
+                  label="Undo"
+                  tooltip="Undo"
+                  icon={Undo2}
+                />
+                <ToolButton
+                  size={toolbarConfig.size}
+                  showLabel={toolbarConfig.showLabels}
+                  horizontal={false}
+                  isDarkSurface={isDarkToolbar}
+                  active={false}
+                  disabled={redoStack.length === 0}
+                  onClick={handleRedo}
+                  label="Redo"
+                  tooltip="Redo"
+                  icon={Redo2}
+                />
+
+                {/* Present Mode Quick Symbols (opens to the left of right-hand bar) */}
+                <div className="relative flex justify-center">
+                  <ToolButton
+                    size={toolbarConfig.size}
+                    showLabel={toolbarConfig.showLabels}
+                    horizontal={false}
+                    isDarkSurface={isDarkToolbar}
+                    active={showSymbolPopover}
+                    onClick={() => {
+                      const next = !showSymbolPopover;
+                      closeAllToolMenus();
+                      setShowSymbolPopover(next);
+                    }}
+                    label="Symbols"
+                    tooltip="Insert Math Symbol"
+                    icon={Sigma}
+                  />
+                  {showSymbolPopover && (
+                    <div className="absolute right-full mr-2 top-0 w-96 max-h-[75vh] overflow-y-auto bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-4 z-50 space-y-3 whitespace-normal">
+                      <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        Quick Math Symbols (Click to Insert)
+                      </div>
+                      {MATH_SYMBOL_GROUPS.map((g) => (
+                        <div key={g.group}>
+                          <div className="text-xs text-slate-500 dark:text-slate-400 mb-1.5">
+                            {g.group}
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {g.items.map((sym) => (
+                              <button
+                                key={sym.label}
+                                type="button"
+                                onClick={() => insertSymbolToBoard(sym.insert)}
+                                className="px-3 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-blue-100 dark:hover:bg-blue-900/50 hover:text-blue-900 dark:hover:text-blue-200 rounded-lg text-sm font-mono-math"
+                              >
+                                {sym.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Present Mode Geometry Instruments (opens to the left of right-hand bar) */}
+                <div className="relative flex justify-center">
+                  <ToolButton
+                    size={toolbarConfig.size}
+                    showLabel={toolbarConfig.showLabels}
+                    horizontal={false}
+                    isDarkSurface={isDarkToolbar}
+                    active={
+                      showMathToolsMenu ||
+                      virtualTools.ruler ||
+                      virtualTools.protractor ||
+                      virtualTools.compass
+                    }
+                    onClick={() => {
+                      const next = !showMathToolsMenu;
+                      closeAllToolMenus();
+                      setShowMathToolsMenu(next);
+                    }}
+                    label="Tools"
+                    tooltip="Geometry Instruments & Screen Shade"
+                    icon={Compass}
+                  />
+                  {showMathToolsMenu && (
+                    <div className="absolute right-full mr-2 top-0 w-64 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-2.5 z-50 space-y-1.5 text-sm">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setVirtualTools((t) => ({ ...t, ruler: !t.ruler }));
+                          setShowMathToolsMenu(false);
+                        }}
+                        className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between"
+                      >
+                        <span className="inline-flex items-center gap-2.5 font-medium">
+                          <Ruler className="w-4.5 h-4.5" /> Ruler
+                        </span>
+                        <span className="text-xs text-slate-500 dark:text-slate-400">
+                          {virtualTools.ruler ? 'On' : 'Off'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setVirtualTools((t) => ({ ...t, protractor: !t.protractor }));
+                          setShowMathToolsMenu(false);
+                        }}
+                        className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between"
+                      >
+                        <span className="inline-flex items-center gap-2.5 font-medium">
+                          <CircleDot className="w-4.5 h-4.5" /> Protractor
+                        </span>
+                        <span className="text-xs text-slate-500 dark:text-slate-400">
+                          {virtualTools.protractor ? 'On' : 'Off'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setVirtualTools((t) => ({ ...t, compass: !t.compass }));
+                          setShowMathToolsMenu(false);
+                        }}
+                        className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between"
+                      >
+                        <span className="inline-flex items-center gap-2.5 font-medium">
+                          <Compass className="w-4.5 h-4.5" /> Compass
+                        </span>
+                        <span className="text-xs text-slate-500 dark:text-slate-400">
+                          {virtualTools.compass ? 'On' : 'Off'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleSlideChange((prev) => ({
+                            ...prev,
+                            curtain: {
+                              enabled: !prev.curtain?.enabled,
+                              edge: prev.curtain?.edge || 'top',
+                              coverage: prev.curtain?.coverage || 50,
+                            },
+                          }));
+                          setShowMathToolsMenu(false);
+                        }}
+                        className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between"
+                      >
+                        <span className="inline-flex items-center gap-2.5 font-medium">
+                          <EyeOff className="w-4.5 h-4.5" /> Screen Shade
+                        </span>
+                        <span className="text-xs text-slate-500 dark:text-slate-400">
+                          {currentSlide.curtain?.enabled ? 'On' : 'Off'}
+                        </span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+
+            <ToolButton
+              size={toolbarConfig.size}
+              showLabel={toolbarConfig.showLabels}
+              horizontal={false}
+              isDarkSurface={isDarkToolbar}
+              active={Boolean(currentSlide.curtain?.enabled)}
+              onClick={() =>
+                handleSlideChange((prev) => ({
+                  ...prev,
+                  curtain: {
+                    enabled: !prev.curtain?.enabled,
+                    edge: prev.curtain?.edge || 'top',
+                    coverage: prev.curtain?.coverage || 50,
+                  },
+                }))
+              }
+              label="Shade"
+              tooltip="Toggle Screen Shade"
+              icon={EyeOff}
+            />
+
+            <div
+              className={`w-10 h-[1px] my-0.5 ${
+                isDarkToolbar ? 'bg-slate-700' : 'bg-slate-200 dark:bg-slate-700'
+              }`}
+            />
+
+            <ToolButton
+              size={toolbarConfig.size}
+              showLabel={toolbarConfig.showLabels}
+              horizontal={false}
+              isDarkSurface={isDarkToolbar}
+              active={false}
+              onClick={() => zoomByFactor(1.15)}
+              label="Zoom +"
+              tooltip="Zoom In"
+              icon={ZoomIn}
+            />
+            <button
+              type="button"
+              onClick={fitBoardToViewport}
+              title="Reset zoom to fit page"
+              className={`text-[10px] font-mono-math font-semibold tabular-nums px-1.5 py-0.5 rounded-md transition-colors ${
+                isDarkToolbar
+                  ? 'text-slate-400 hover:text-white hover:bg-slate-800'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              {Math.round(viewport.scale * 100)}%
+            </button>
+            <ToolButton
+              size={toolbarConfig.size}
+              showLabel={toolbarConfig.showLabels}
+              horizontal={false}
+              isDarkSurface={isDarkToolbar}
+              active={false}
+              onClick={() => zoomByFactor(0.85)}
+              label="Zoom -"
+              tooltip="Zoom Out"
+              icon={ZoomOut}
+            />
+            <ToolButton
+              size={toolbarConfig.size}
+              showLabel={toolbarConfig.showLabels}
+              horizontal={false}
+              isDarkSurface={isDarkToolbar}
+              active={false}
+              onClick={fitWidthToViewport}
+              label="Fit W"
+              tooltip="Fit Slide Horizontally to Screen"
+              icon={MoveHorizontal}
+            />
+            <ToolButton
+              size={toolbarConfig.size}
+              showLabel={toolbarConfig.showLabels}
+              horizontal={false}
+              isDarkSurface={isDarkToolbar}
+              active={false}
+              onClick={fitBoardToViewport}
+              label="Fit Pg"
+              tooltip="Fit Whole Page to Screen"
+              icon={Maximize2}
+            />
+
+            {!isReadOnlyLink && (
+              <div className="relative flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !showCanvasColorMenu;
+                    closeAllToolMenus();
+                    setShowCanvasColorMenu(next);
+                  }}
+                  title="Change Canvas Color"
+                  aria-label="Change Canvas Color"
+                  className={`${presentColorBtnSizeClass} rounded-xl flex flex-col items-center justify-center transition-colors shrink-0 ${
+                    showCanvasColorMenu
+                      ? 'bg-[#155DFC] text-white shadow-sm'
+                      : isDarkToolbar
+                        ? 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <span
+                    className={`${presentColorDotClass} rounded-full border-2 ${
+                      showCanvasColorMenu ? 'border-white' : 'border-slate-300 dark:border-slate-500'
+                    }`}
+                    style={{ backgroundColor: currentCanvasDisplayColor }}
+                  />
+                  {toolbarConfig.showLabels && <span className={presentLabelClass}>Board</span>}
+                </button>
+                {showCanvasColorMenu && (
+                  <div className="absolute right-full mr-2 bottom-0 w-64 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-3.5 z-50 space-y-3 text-xs whitespace-normal">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-slate-900 dark:text-slate-100">
+                        Canvas Color
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSlideCanvasColor('#FFFFFF')}
+                        className={`px-2 py-0.5 rounded-md font-medium border transition-colors ${
+                          currentUsesThemeDefault
+                            ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-500 text-blue-800 dark:text-blue-200'
+                            : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        Theme Auto
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-5 gap-2">
+                      {CANVAS_COLOR_PRESETS.map((preset) => {
+                        const isActive =
+                          !currentUsesThemeDefault &&
+                          currentSlide.backgroundColor?.toUpperCase() === preset.value.toUpperCase();
+                        return (
+                          <button
+                            key={preset.value}
+                            type="button"
+                            onClick={() => setSlideCanvasColor(preset.value)}
+                            style={{ backgroundColor: preset.value }}
+                            className={`w-9 h-9 rounded-xl border transition-transform hover:scale-105 ${
+                              isActive
+                                ? 'ring-2 ring-blue-600 ring-offset-2 dark:ring-offset-slate-900 border-blue-600'
+                                : 'border-slate-300 dark:border-slate-600'
+                            }`}
+                            title={preset.label}
+                            aria-label={preset.label}
+                          />
+                        );
+                      })}
+                    </div>
+                    <div className="pt-2 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2">
+                      <label className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-200 font-medium cursor-pointer">
+                        <input
+                          type="color"
+                          value={currentCanvasDisplayColor}
+                          onChange={(e) => {
+                            const picked = e.target.value;
+                            const safeVal =
+                              theme === 'dark' && picked.toUpperCase() === '#FFFFFF'
+                                ? '#FEFEFE'
+                                : picked;
+                            setSlideCanvasColor(safeVal);
+                          }}
+                          className="w-7 h-7 rounded cursor-pointer border border-slate-300 dark:border-slate-600 bg-transparent"
+                        />
+                        <span>Custom</span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSlideCanvasColor(
+                            currentUsesThemeDefault ? '#FFFFFF' : currentSlide.backgroundColor,
+                            true,
+                          );
+                          setShowCanvasColorMenu(false);
+                          showToast('Applied canvas color to all slides');
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 font-medium"
+                      >
+                        Apply to All
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <ToolButton
+              size={toolbarConfig.size}
+              showLabel={toolbarConfig.showLabels}
+              horizontal={false}
+              isDarkSurface={isDarkToolbar}
+              active={false}
+              onClick={toggleTheme}
+              label={theme === 'dark' ? 'Light' : 'Dark'}
+              tooltip={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              icon={theme === 'dark' ? Sun : Moon}
+            />
+
+            <ToolButton
+              size={toolbarConfig.size}
+              showLabel={toolbarConfig.showLabels}
+              horizontal={false}
+              isDarkSurface={isDarkToolbar}
+              active={isLive}
+              activeVariant="emerald"
+              onClick={() => {
+                closeAllToolMenus();
+                setShowLiveModal(true);
+              }}
+              label={isLive && teacherClassCode ? teacherClassCode : 'Live'}
+              tooltip="Live Class ID & QR Code"
+              icon={Radio}
+            />
+
+            <div
+              className={`w-10 h-[1px] my-0.5 ${
+                isDarkToolbar ? 'bg-slate-700' : 'bg-slate-200 dark:bg-slate-700'
+              }`}
+            />
+
+            <ToolButton
+              size={toolbarConfig.size}
+              showLabel={toolbarConfig.showLabels}
+              horizontal={false}
+              isDarkSurface={isDarkToolbar}
+              active={false}
+              onClick={() => {
+                closeAllToolMenus();
+                setPresentMode(false);
+              }}
+              label="Exit"
+              tooltip="Exit Present Mode"
+              icon={Minimize2}
+            />
           </aside>
         );
 
@@ -2782,6 +3343,16 @@ export default function App() {
               toolbarConfig.alignCenter ? 'justify-center' : 'justify-start'
             }`}
           >
+            {presentMode && (
+              <>
+                {renderSideSlideNav(true)}
+                <div
+                  className={`h-6 w-[1px] mx-0.5 ${
+                    isDarkToolbar ? 'bg-slate-700' : 'bg-slate-200 dark:bg-slate-700'
+                  }`}
+                />
+              </>
+            )}
             {toolbarConfig.tools.map((id) => renderToolbarButton(id))}
             <div
               className={`h-6 w-[1px] mx-0.5 ${
@@ -2831,11 +3402,25 @@ export default function App() {
                   onDockWebframeToSide={dockSavedWebframeToSide}
                 />
 
+                {/* Top-Left InkOver Icon Fallback during Present Mode when no Left Toolbar */}
+                {presentMode && (isReadOnlyLink || toolbarConfig.location !== 'left') && (
+                  <div
+                    className="absolute top-2.5 left-2.5 z-20 pointer-events-none select-none flex items-center"
+                    aria-label="InkOver"
+                  >
+                    <InkOverIcon className="w-8 h-8 drop-shadow-xs" variant="brand" />
+                  </div>
+                )}
+
                 {/* Persistent Draggable Tool Settings Bar / Box (Vertical or Horizontal) */}
                 {!isReadOnlyLink && (toolMode === 'pen' || toolMode === 'shape' || toolMode === 'eraser') && (() => {
                   const hasCustomPos = toolSettingsLayout.x !== null && toolSettingsLayout.y !== null;
                   const defaultPosClass =
-                    toolbarConfig.location === 'right' ? 'top-2.5 right-2.5' : 'top-2.5 left-2.5';
+                    toolbarConfig.location === 'right'
+                      ? 'top-2.5 right-2.5'
+                      : presentMode && toolbarConfig.location !== 'left'
+                        ? 'top-13 left-2.5'
+                        : 'top-2.5 left-2.5';
                   const customPosStyle = hasCustomPos
                     ? { left: toolSettingsLayout.x!, top: toolSettingsLayout.y! }
                     : undefined;
@@ -3378,375 +3963,6 @@ export default function App() {
               />
             )}
 
-          {/* Present Mode Floating Classroom Bar (Single-Row Smart-Board Controls) */}
-          {presentMode && (
-            <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-40 bg-[#142033]/95 backdrop-blur-sm text-white border border-slate-700/80 rounded-2xl shadow-2xl px-3 py-1.5 flex flex-nowrap items-center justify-center gap-1 w-max max-w-[calc(100%-1.5rem)] whitespace-nowrap">
-              <button
-                type="button"
-                disabled={currentSlideIdx === 0}
-                onClick={() => setCurrentSlideIdx((i) => Math.max(0, i - 1))}
-                className="p-2 rounded-xl hover:bg-slate-800 disabled:opacity-35 shrink-0"
-                title="Previous Slide"
-              >
-                <ArrowLeft className="w-5 h-5" />
-              </button>
-              <span className="text-sm font-mono-math px-1.5 tabular-nums whitespace-nowrap shrink-0">
-                {currentSlideIdx + 1} / {deck.slides.length}
-              </span>
-              <button
-                type="button"
-                disabled={currentSlideIdx >= deck.slides.length - 1}
-                onClick={() => setCurrentSlideIdx((i) => Math.min(deck.slides.length - 1, i + 1))}
-                className="p-2 rounded-xl hover:bg-slate-800 disabled:opacity-35 shrink-0"
-                title="Next Slide"
-              >
-                <ArrowRight className="w-5 h-5" />
-              </button>
-
-              <div className="h-6 w-[1px] bg-slate-700 mx-0.5 shrink-0" />
-
-              {!isReadOnlyLink && (
-                <>
-                  <button
-                    type="button"
-                    onClick={handleUndo}
-                    disabled={undoStack.length === 0}
-                    className="px-2.5 py-2 rounded-xl hover:bg-slate-800 disabled:opacity-35 inline-flex items-center gap-1.5 text-sm font-medium whitespace-nowrap shrink-0"
-                    title="Undo"
-                  >
-                    <Undo2 className="w-5 h-5" />
-                    <span className="hidden lg:inline">Undo</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleRedo}
-                    disabled={redoStack.length === 0}
-                    className="px-2.5 py-2 rounded-xl hover:bg-slate-800 disabled:opacity-35 inline-flex items-center gap-1.5 text-sm font-medium whitespace-nowrap shrink-0"
-                    title="Redo"
-                  >
-                    <Redo2 className="w-5 h-5" />
-                    <span className="hidden lg:inline">Redo</span>
-                  </button>
-
-                  <div className="h-6 w-[1px] bg-slate-700 mx-0.5 shrink-0" />
-
-                  {/* Present Mode Quick Symbols (bottom-up popover) */}
-                  <div className="relative shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const next = !showSymbolPopover;
-                        closeAllToolMenus();
-                        setShowSymbolPopover(next);
-                      }}
-                      className={`px-2.5 py-2 rounded-xl inline-flex items-center gap-1.5 text-sm font-medium whitespace-nowrap ${
-                        showSymbolPopover ? 'bg-blue-600' : 'hover:bg-slate-800'
-                      }`}
-                      title="Insert Math Symbol"
-                    >
-                      <Sigma className="w-5 h-5" />
-                      <span className="hidden xl:inline">Symbols</span>
-                    </button>
-                    {showSymbolPopover && (
-                      <div className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 w-96 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-4 z-50 space-y-3 whitespace-normal">
-                        <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                          Quick Math Symbols (Click to Insert)
-                        </div>
-                        {MATH_SYMBOL_GROUPS.map((g) => (
-                          <div key={g.group}>
-                            <div className="text-xs text-slate-500 dark:text-slate-400 mb-1.5">{g.group}</div>
-                            <div className="flex flex-wrap gap-1.5">
-                              {g.items.map((sym) => (
-                                <button
-                                  key={sym.label}
-                                  type="button"
-                                  onClick={() => insertSymbolToBoard(sym.insert)}
-                                  className="px-3 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-blue-100 dark:hover:bg-blue-900/50 hover:text-blue-900 dark:hover:text-blue-200 rounded-lg text-sm font-mono-math"
-                                >
-                                  {sym.label}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Present Mode Instruments (bottom-up popover) */}
-                  <div className="relative shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const next = !showMathToolsMenu;
-                        closeAllToolMenus();
-                        setShowMathToolsMenu(next);
-                      }}
-                      className={`px-2.5 py-2 rounded-xl inline-flex items-center gap-1.5 text-sm font-medium whitespace-nowrap ${
-                        virtualTools.ruler || virtualTools.protractor || virtualTools.compass || currentSlide.curtain?.enabled
-                          ? 'bg-sky-600'
-                          : 'hover:bg-slate-800'
-                      }`}
-                      title="Geometry Instruments & Screen Shade"
-                    >
-                      <Compass className="w-5 h-5" />
-                      <span className="hidden xl:inline">Instruments</span>
-                    </button>
-                    {showMathToolsMenu && (
-                      <div className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 w-64 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-2.5 z-50 space-y-1.5 text-sm">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setVirtualTools((t) => ({ ...t, ruler: !t.ruler }));
-                            setShowMathToolsMenu(false);
-                          }}
-                          className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between"
-                        >
-                          <span className="inline-flex items-center gap-2.5 font-medium">
-                            <Ruler className="w-4.5 h-4.5" /> Ruler
-                          </span>
-                          <span className="text-xs text-slate-500 dark:text-slate-400">
-                            {virtualTools.ruler ? 'On' : 'Off'}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setVirtualTools((t) => ({ ...t, protractor: !t.protractor }));
-                            setShowMathToolsMenu(false);
-                          }}
-                          className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between"
-                        >
-                          <span className="inline-flex items-center gap-2.5 font-medium">
-                            <CircleDot className="w-4.5 h-4.5" /> Protractor
-                          </span>
-                          <span className="text-xs text-slate-500 dark:text-slate-400">
-                            {virtualTools.protractor ? 'On' : 'Off'}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setVirtualTools((t) => ({ ...t, compass: !t.compass }));
-                            setShowMathToolsMenu(false);
-                          }}
-                          className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between"
-                        >
-                          <span className="inline-flex items-center gap-2.5 font-medium">
-                            <Compass className="w-4.5 h-4.5" /> Compass
-                          </span>
-                          <span className="text-xs text-slate-500 dark:text-slate-400">
-                            {virtualTools.compass ? 'On' : 'Off'}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            handleSlideChange((prev) => ({
-                              ...prev,
-                              curtain: {
-                                enabled: !prev.curtain?.enabled,
-                                edge: prev.curtain?.edge || 'top',
-                                coverage: prev.curtain?.coverage || 50,
-                              },
-                            }));
-                            setShowMathToolsMenu(false);
-                          }}
-                          className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between"
-                        >
-                          <span className="inline-flex items-center gap-2.5 font-medium">
-                            <EyeOff className="w-4.5 h-4.5" /> Screen Shade
-                          </span>
-                          <span className="text-xs text-slate-500 dark:text-slate-400">
-                            {currentSlide.curtain?.enabled ? 'On' : 'Off'}
-                          </span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </>
-              )}
-
-              <div className="h-6 w-[1px] bg-slate-700 mx-0.5 shrink-0" />
-
-              <button
-                type="button"
-                onClick={fitWidthToViewport}
-                className="px-2.5 py-2 rounded-xl hover:bg-slate-800 inline-flex items-center gap-1.5 text-sm font-medium whitespace-nowrap shrink-0"
-                title="Fit Slide Horizontally to Screen"
-              >
-                <MoveHorizontal className="w-5 h-5" />
-                <span className="hidden lg:inline">Fit Width</span>
-              </button>
-              <button
-                type="button"
-                onClick={fitBoardToViewport}
-                className="p-2 rounded-xl hover:bg-slate-800 shrink-0"
-                title="Fit Whole Page to Screen"
-              >
-                <Maximize2 className="w-5 h-5" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() =>
-                  handleSlideChange((prev) => ({
-                    ...prev,
-                    curtain: {
-                      enabled: !prev.curtain?.enabled,
-                      edge: prev.curtain?.edge || 'top',
-                      coverage: prev.curtain?.coverage || 50,
-                    },
-                  }))
-                }
-                className={`p-2 rounded-xl shrink-0 ${
-                  currentSlide.curtain?.enabled ? 'bg-sky-600' : 'hover:bg-slate-800'
-                }`}
-                title="Toggle Screen Shade"
-              >
-                <EyeOff className="w-5 h-5" />
-              </button>
-
-              {!isReadOnlyLink && (
-                <div className="relative shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next = !showCanvasColorMenu;
-                      closeAllToolMenus();
-                      setShowCanvasColorMenu(next);
-                    }}
-                    className={`p-2 rounded-xl inline-flex items-center justify-center shrink-0 ${
-                      showCanvasColorMenu ? 'bg-blue-600' : 'hover:bg-slate-800'
-                    }`}
-                    title="Change Canvas Color"
-                    aria-label="Change Canvas Color"
-                  >
-                    <span
-                      className="w-4.5 h-4.5 rounded-full border-2 border-slate-300"
-                      style={{ backgroundColor: currentCanvasDisplayColor }}
-                    />
-                  </button>
-                  {showCanvasColorMenu && (
-                    <div className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 w-64 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-3.5 z-50 space-y-3 text-xs whitespace-normal">
-                      <div className="flex items-center justify-between">
-                        <span className="font-semibold text-slate-900 dark:text-slate-100">
-                          Canvas Color
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setSlideCanvasColor('#FFFFFF')}
-                          className={`px-2 py-0.5 rounded-md font-medium border transition-colors ${
-                            currentUsesThemeDefault
-                              ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-500 text-blue-800 dark:text-blue-200'
-                              : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                          }`}
-                        >
-                          Theme Auto
-                        </button>
-                      </div>
-                      <div className="grid grid-cols-5 gap-2">
-                        {CANVAS_COLOR_PRESETS.map((preset) => {
-                          const isActive =
-                            !currentUsesThemeDefault &&
-                            currentSlide.backgroundColor?.toUpperCase() === preset.value.toUpperCase();
-                          return (
-                            <button
-                              key={preset.value}
-                              type="button"
-                              onClick={() => setSlideCanvasColor(preset.value)}
-                              style={{ backgroundColor: preset.value }}
-                              className={`w-9 h-9 rounded-xl border transition-transform hover:scale-105 ${
-                                isActive
-                                  ? 'ring-2 ring-blue-600 ring-offset-2 dark:ring-offset-slate-900 border-blue-600'
-                                  : 'border-slate-300 dark:border-slate-600'
-                              }`}
-                              title={preset.label}
-                              aria-label={preset.label}
-                            />
-                          );
-                        })}
-                      </div>
-                      <div className="pt-2 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2">
-                        <label className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-200 font-medium cursor-pointer">
-                          <input
-                            type="color"
-                            value={currentCanvasDisplayColor}
-                            onChange={(e) => {
-                              const picked = e.target.value;
-                              const safeVal =
-                                theme === 'dark' && picked.toUpperCase() === '#FFFFFF'
-                                  ? '#FEFEFE'
-                                  : picked;
-                              setSlideCanvasColor(safeVal);
-                            }}
-                            className="w-7 h-7 rounded cursor-pointer border border-slate-300 dark:border-slate-600 bg-transparent"
-                          />
-                          <span>Custom</span>
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSlideCanvasColor(
-                              currentUsesThemeDefault ? '#FFFFFF' : currentSlide.backgroundColor,
-                              true,
-                            );
-                            setShowCanvasColorMenu(false);
-                            showToast('Applied canvas color to all slides');
-                          }}
-                          className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 font-medium"
-                        >
-                          Apply to All
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <button
-                type="button"
-                onClick={toggleTheme}
-                className="p-2 rounded-xl hover:bg-slate-800 text-amber-300 shrink-0"
-                title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-                aria-label={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-              >
-                {theme === 'dark' ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  closeAllToolMenus();
-                  setShowLiveModal(true);
-                }}
-                className={`px-2.5 py-2 rounded-xl text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-                  isLive ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'hover:bg-slate-800 text-slate-100'
-                }`}
-                title="Live Class ID & QR Code"
-              >
-                <Radio className={`w-4.5 h-4.5 ${isLive ? 'animate-pulse' : ''}`} />
-                <span className="hidden md:inline">
-                  {isLive && teacherClassCode ? teacherClassCode : 'Live'}
-                </span>
-              </button>
-
-              <div className="h-6 w-[1px] bg-slate-700 mx-0.5 shrink-0" />
-
-              <button
-                type="button"
-                onClick={() => {
-                  closeAllToolMenus();
-                  setPresentMode(false);
-                }}
-                className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 rounded-xl text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-              >
-                <Minimize2 className="w-4.5 h-4.5" />
-                Exit
-              </button>
-            </div>
-          )}
-
           {/* Compact Floating Zoom & Fit Width Control (Edit Mode) */}
           {!presentMode && (
             <div
@@ -3852,6 +4068,16 @@ export default function App() {
               </div>
 
               <div className="flex-1 flex flex-wrap items-center justify-center gap-1 min-w-0">
+                {presentMode && (
+                  <>
+                    {renderSideSlideNav(true)}
+                    <div
+                      className={`h-6 w-[1px] mx-0.5 shrink-0 ${
+                        isDarkToolbar ? 'bg-slate-700' : 'bg-slate-200 dark:bg-slate-700'
+                      }`}
+                    />
+                  </>
+                )}
                 {toolbarConfig.tools.map((id) => renderToolbarButton(id))}
               </div>
 
@@ -4006,6 +4232,7 @@ export default function App() {
         )}
 
               {!isReadOnlyLink && toolbarConfig.location === 'right' && renderSideAside('right')}
+              {presentMode && renderPresentSideAside()}
             </div>
 
             {!isReadOnlyLink && toolbarConfig.location === 'bottom' && renderHorizontalBar('bottom')}
