@@ -2845,26 +2845,24 @@ export default function App() {
             </div>
           );
 
+        const toolbarBrandIconSizeClass =
+          toolbarConfig.size === 'compact'
+            ? 'w-7 h-7'
+            : toolbarConfig.size === 'large'
+              ? 'w-9 h-9'
+              : 'w-8 h-8';
+
         const renderSideAside = (side: 'left' | 'right') => (
           <aside
             style={{ width: verticalToolbarWidth }}
             className={`${side === 'left' ? 'order-1 border-r' : 'order-5 border-l'} ${surfaceClasses} flex flex-col items-center justify-start py-1.5 gap-0.5 z-30 shrink-0`}
           >
-            {presentMode && side === 'left' && (
+            {presentMode && (
               <div
                 className="pt-1 pb-1 pointer-events-none select-none shrink-0 flex items-center justify-center"
                 aria-label="InkOver"
               >
-                <InkOverIcon
-                  className={
-                    toolbarConfig.size === 'compact'
-                      ? 'w-7 h-7'
-                      : toolbarConfig.size === 'large'
-                        ? 'w-9 h-9'
-                        : 'w-8 h-8'
-                  }
-                  variant="brand"
-                />
+                <InkOverIcon className={toolbarBrandIconSizeClass} variant="brand" />
               </div>
             )}
             {toolbarConfig.alignCenter && <div className="flex-1" />}
@@ -2920,6 +2918,12 @@ export default function App() {
           >
             {isReadOnlyLink && (
               <>
+                <div
+                  className="pt-1 pb-1 pointer-events-none select-none shrink-0 flex items-center justify-center"
+                  aria-label="InkOver"
+                >
+                  <InkOverIcon className={toolbarBrandIconSizeClass} variant="brand" />
+                </div>
                 {renderSideSlideNav(false)}
                 <div
                   className={`w-10 h-[1px] my-0.5 ${
@@ -3339,27 +3343,41 @@ export default function App() {
 
         const renderHorizontalBar = (edge: 'top' | 'bottom') => (
           <aside
-            className={`${edge === 'top' ? 'border-b' : 'border-t'} ${surfaceClasses} px-2.5 py-1 flex flex-wrap items-center gap-1 z-30 shrink-0 ${
-              toolbarConfig.alignCenter ? 'justify-center' : 'justify-start'
-            }`}
+            className={`${edge === 'top' ? 'border-b' : 'border-t'} ${surfaceClasses} px-2.5 py-1 flex items-center justify-start gap-1 z-30 shrink-0`}
           >
             {presentMode && (
-              <>
-                {renderSideSlideNav(true)}
-                <div
-                  className={`h-6 w-[1px] mx-0.5 ${
-                    isDarkToolbar ? 'bg-slate-700' : 'bg-slate-200 dark:bg-slate-700'
-                  }`}
-                />
-              </>
+              <div
+                className="pr-1.5 pointer-events-none select-none shrink-0 flex items-center justify-center"
+                aria-label="InkOver"
+              >
+                <InkOverIcon className={toolbarBrandIconSizeClass} variant="brand" />
+              </div>
             )}
-            {toolbarConfig.tools.map((id) => renderToolbarButton(id))}
+            {toolbarConfig.alignCenter && <div className="flex-1" />}
             <div
-              className={`h-6 w-[1px] mx-0.5 ${
-                isDarkToolbar ? 'bg-slate-700' : 'bg-slate-200 dark:bg-slate-700'
+              className={`flex flex-wrap items-center gap-1 min-w-0 ${
+                toolbarConfig.alignCenter ? 'justify-center' : 'justify-start'
               }`}
-            />
-            {customizeButton}
+            >
+              {presentMode && (
+                <>
+                  {renderSideSlideNav(true)}
+                  <div
+                    className={`h-6 w-[1px] mx-0.5 ${
+                      isDarkToolbar ? 'bg-slate-700' : 'bg-slate-200 dark:bg-slate-700'
+                    }`}
+                  />
+                </>
+              )}
+              {toolbarConfig.tools.map((id) => renderToolbarButton(id))}
+              <div
+                className={`h-6 w-[1px] mx-0.5 ${
+                  isDarkToolbar ? 'bg-slate-700' : 'bg-slate-200 dark:bg-slate-700'
+                }`}
+              />
+              {customizeButton}
+            </div>
+            {toolbarConfig.alignCenter && <div className="flex-1" />}
           </aside>
         );
 
@@ -3402,25 +3420,11 @@ export default function App() {
                   onDockWebframeToSide={dockSavedWebframeToSide}
                 />
 
-                {/* Top-Left InkOver Icon Fallback during Present Mode when no Left Toolbar */}
-                {presentMode && (isReadOnlyLink || toolbarConfig.location !== 'left') && (
-                  <div
-                    className="absolute top-2.5 left-2.5 z-20 pointer-events-none select-none flex items-center"
-                    aria-label="InkOver"
-                  >
-                    <InkOverIcon className="w-8 h-8 drop-shadow-xs" variant="brand" />
-                  </div>
-                )}
-
                 {/* Persistent Draggable Tool Settings Bar / Box (Vertical or Horizontal) */}
                 {!isReadOnlyLink && (toolMode === 'pen' || toolMode === 'shape' || toolMode === 'eraser') && (() => {
                   const hasCustomPos = toolSettingsLayout.x !== null && toolSettingsLayout.y !== null;
                   const defaultPosClass =
-                    toolbarConfig.location === 'right'
-                      ? 'top-2.5 right-2.5'
-                      : presentMode && toolbarConfig.location !== 'left'
-                        ? 'top-13 left-2.5'
-                        : 'top-2.5 left-2.5';
+                    toolbarConfig.location === 'right' ? 'top-2.5 right-2.5' : 'top-2.5 left-2.5';
                   const customPosStyle = hasCustomPos
                     ? { left: toolSettingsLayout.x!, top: toolSettingsLayout.y! }
                     : undefined;
@@ -4066,6 +4070,15 @@ export default function App() {
               >
                 <GripVertical className="w-4 h-4" />
               </div>
+
+              {presentMode && (
+                <div
+                  className="px-1 pointer-events-none select-none shrink-0 flex items-center justify-center"
+                  aria-label="InkOver"
+                >
+                  <InkOverIcon className={toolbarBrandIconSizeClass} variant="brand" />
+                </div>
+              )}
 
               <div className="flex-1 flex flex-wrap items-center justify-center gap-1 min-w-0">
                 {presentMode && (

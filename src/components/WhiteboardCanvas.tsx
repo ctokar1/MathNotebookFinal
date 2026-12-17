@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowDownToLine,
+  ArrowUp,
+  ArrowUpToLine,
   Check,
   ClipboardPaste,
   Copy,
@@ -2494,6 +2498,35 @@ export function WhiteboardCanvas({
     if (selectedElementId === id) onSelectElement(null);
   };
 
+  const reorderElementLayer = (
+    id: string,
+    action: 'front' | 'back' | 'forward' | 'backward',
+  ) => {
+    onChangeSlide((prev) => {
+      const idx = prev.elements.findIndex((el) => el.id === id);
+      if (idx === -1) return prev;
+      const next = [...prev.elements];
+      if (action === 'front') {
+        if (idx === next.length - 1) return prev;
+        const [item] = next.splice(idx, 1);
+        next.push(item);
+      } else if (action === 'back') {
+        if (idx === 0) return prev;
+        const [item] = next.splice(idx, 1);
+        next.unshift(item);
+      } else if (action === 'forward') {
+        if (idx >= next.length - 1) return prev;
+        const [item] = next.splice(idx, 1);
+        next.splice(idx + 1, 0, item);
+      } else if (action === 'backward') {
+        if (idx <= 0) return prev;
+        const [item] = next.splice(idx, 1);
+        next.splice(idx - 1, 0, item);
+      }
+      return { ...prev, elements: next };
+    }, true);
+  };
+
   const handleContextMenu = (e: React.MouseEvent) => {
     if (readOnly) return;
     const target = e.target as HTMLElement | null;
@@ -2509,8 +2542,9 @@ export function WhiteboardCanvas({
       onSelectStrokes?.([]);
       onSelectElement(hitEl.id);
     }
-    const menuW = 196;
-    const menuH = 220;
+    const hasTarget = Boolean(hitEl || selectedElementId);
+    const menuW = 204;
+    const menuH = hasTarget ? 360 : 120;
     const screenX = Math.max(8, Math.min(containerRect.width - menuW - 8, e.clientX - containerRect.left));
     const screenY = Math.max(8, Math.min(containerRect.height - menuH - 8, e.clientY - containerRect.top));
     setContextMenu({
@@ -3060,14 +3094,10 @@ export function WhiteboardCanvas({
 
                 {isSelected && (
                   <>
-                    {/* Selection Ring */}
-                    <div
-                      className={`pointer-events-none absolute inset-0 ${
-                        isLine
-                          ? 'ring-1 ring-blue-400/60 rounded'
-                          : 'ring-2 ring-blue-600 rounded-lg'
-                      }`}
-                    />
+                    {/* Selection Ring (omitted for line shapes so only endpoint circles appear) */}
+                    {!isLine && (
+                      <div className="pointer-events-none absolute inset-0 ring-2 ring-blue-600 rounded-lg" />
+                    )}
 
                     {/* Perimeter Edge Drag Strips (leaves box interior open for drawing ink) */}
                     {!el.locked && !isLine && editingTextId !== el.id && (
@@ -3615,11 +3645,16 @@ export function WhiteboardCanvas({
         const targetEl = contextMenu.targetElId
           ? slide.elements.find((item) => item.id === contextMenu.targetElId) ?? null
           : null;
+        const targetIdx = targetEl
+          ? slide.elements.findIndex((item) => item.id === targetEl.id)
+          : -1;
+        const canMoveUp = targetIdx !== -1 && targetIdx < slide.elements.length - 1;
+        const canMoveDown = targetIdx > 0;
         return (
           <div
             style={{ left: contextMenu.screenX, top: contextMenu.screenY }}
             onPointerDown={(e) => e.stopPropagation()}
-            className="absolute z-40 w-48 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl py-1.5 text-xs text-slate-700 dark:text-slate-200"
+            className="absolute z-40 w-52 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl py-1.5 text-xs text-slate-700 dark:text-slate-200"
           >
             {targetEl && (
               <>
@@ -3665,6 +3700,58 @@ export function WhiteboardCanvas({
                   </span>
                   <span className="text-[10px] text-slate-400">Ctrl+D</span>
                 </button>
+
+                <div className="my-1 border-t border-slate-200 dark:border-slate-700" />
+                <button
+                  type="button"
+                  disabled={!canMoveUp}
+                  onClick={() => {
+                    reorderElementLayer(targetEl.id, 'front');
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 font-medium disabled:opacity-40 disabled:pointer-events-none"
+                >
+                  <ArrowUpToLine className="w-3.5 h-3.5 text-slate-500" />
+                  Bring to Front
+                </button>
+                <button
+                  type="button"
+                  disabled={!canMoveUp}
+                  onClick={() => {
+                    reorderElementLayer(targetEl.id, 'forward');
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 font-medium disabled:opacity-40 disabled:pointer-events-none"
+                >
+                  <ArrowUp className="w-3.5 h-3.5 text-slate-500" />
+                  Move Up
+                </button>
+                <button
+                  type="button"
+                  disabled={!canMoveDown}
+                  onClick={() => {
+                    reorderElementLayer(targetEl.id, 'backward');
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 font-medium disabled:opacity-40 disabled:pointer-events-none"
+                >
+                  <ArrowDown className="w-3.5 h-3.5 text-slate-500" />
+                  Move Down
+                </button>
+                <button
+                  type="button"
+                  disabled={!canMoveDown}
+                  onClick={() => {
+                    reorderElementLayer(targetEl.id, 'back');
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 font-medium disabled:opacity-40 disabled:pointer-events-none"
+                >
+                  <ArrowDownToLine className="w-3.5 h-3.5 text-slate-500" />
+                  Send to Back
+                </button>
+                <div className="my-1 border-t border-slate-200 dark:border-slate-700" />
+
                 <button
                   type="button"
                   onClick={() => {
