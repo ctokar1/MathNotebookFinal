@@ -3,6 +3,7 @@ import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { jsPDF } from 'jspdf';
 import type { Deck, Slide } from '../types/board';
 import { createId, evaluateMathExpr, getTextFontCss } from './mathUtils';
+import { renderStrokesSeamless } from './strokeRenderer';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -376,26 +377,16 @@ export async function renderSlideToCanvas(slide: Slide, width = 1280, height = 7
     ctx.restore();
   }
 
-  // 5. Ink Strokes
-  for (const s of slide.strokes) {
-    if (s.points.length < 2) continue;
-    ctx.save();
-    ctx.globalAlpha = s.opacity;
-    ctx.strokeStyle = s.penType === 'laser' ? s.color : adaptExportColor(s.color, isDarkBg);
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    if (s.penType === 'chalk') {
-      ctx.setLineDash([1, 2]);
-    }
-    ctx.lineWidth = s.width;
-    ctx.beginPath();
-    ctx.moveTo(s.points[0].x, s.points[0].y);
-    for (let i = 1; i < s.points.length; i++) {
-      ctx.lineTo(s.points[i].x, s.points[i].y);
-    }
-    ctx.stroke();
-    ctx.restore();
-  }
+  // 5. Ink Strokes (seamless highlighters + textured ink)
+  renderStrokesSeamless(
+    ctx,
+    slide.strokes.map((s) => ({
+      stroke: {
+        ...s,
+        color: s.penType === 'laser' ? s.color : adaptExportColor(s.color, isDarkBg),
+      },
+    })),
+  );
 
   return canvas;
 }

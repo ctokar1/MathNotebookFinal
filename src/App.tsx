@@ -3,13 +3,20 @@ import { onAuthStateChanged } from 'firebase/auth';
 import type { User } from 'firebase/auth';
 import {
   ArrowLeft,
+  ArrowLeftRight,
   ArrowRight,
+  ArrowUpDown,
   Bold,
   Box,
+  Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   CircleDot,
+  ClipboardPaste,
   Compass,
+  Copy,
   CopyPlus,
   Eraser,
   EyeOff,
@@ -18,11 +25,13 @@ import {
   FileUp,
   FolderOpen,
   Globe,
+  GripHorizontal,
   GripVertical,
   Hand,
   Highlighter,
   Italic,
   Layers,
+  LayoutGrid,
   LogIn,
   Maximize2,
   Minimize2,
@@ -37,12 +46,14 @@ import {
   Redo2,
   Ruler,
   Save,
+  Settings2,
   Shapes,
   Sigma,
   SlidersHorizontal,
   SquareX,
   Sun,
   Trash2,
+  TrendingUp,
   Type,
   Underline,
   Undo2,
@@ -111,10 +122,20 @@ import {
 } from './components/WebAnnotatorOverlay';
 import { LibraryModal } from './components/LibraryModal';
 import { InsertMediaModal, type InsertTab } from './components/InsertMediaModal';
-import { InkOverLockup } from './components/InkOverLogo';
+import { DesmosIcon, InkOverLockup } from './components/InkOverLogo';
 import { LiveBroadcastModal } from './components/LiveBroadcastModal';
 import { StudentJoinModal, type JoinedStudentConnection } from './components/StudentJoinModal';
 import { StudentLiveViewer } from './components/StudentLiveViewer';
+import {
+  DEFAULT_TOOLBAR_CONFIG,
+  loadSavedToolbarConfig,
+  TOOLBAR_STORAGE_KEY,
+  ToolbarCustomizerModal,
+  type ToolbarConfig,
+  type ToolbarSize,
+  type ToolbarToolId,
+} from './components/ToolbarCustomizerModal';
+import { SlidePreviewCanvas } from './components/SlidePreviewCard';
 import {
   ensureTeacherClassCode,
   normalizeClassCode,
@@ -127,6 +148,28 @@ import {
 
 const THEME_STORAGE_KEY = 'inkover_theme_v1';
 const LEGACY_THEME_STORAGE_KEY = 'axiomboard_theme_v1';
+const TOOL_SETTINGS_LAYOUT_KEY = 'inkover_tool_settings_layout_v1';
+
+interface ToolSettingsLayoutState {
+  x: number | null;
+  y: number | null;
+  orientation: 'vertical' | 'horizontal';
+}
+
+function loadSavedToolSettingsLayout(): ToolSettingsLayoutState {
+  try {
+    const raw = localStorage.getItem(TOOL_SETTINGS_LAYOUT_KEY);
+    if (!raw) return { x: null, y: null, orientation: 'vertical' };
+    const parsed = JSON.parse(raw) as Partial<ToolSettingsLayoutState>;
+    return {
+      x: typeof parsed.x === 'number' && Number.isFinite(parsed.x) ? parsed.x : null,
+      y: typeof parsed.y === 'number' && Number.isFinite(parsed.y) ? parsed.y : null,
+      orientation: parsed.orientation === 'horizontal' ? 'horizontal' : 'vertical',
+    };
+  } catch {
+    return { x: null, y: null, orientation: 'vertical' };
+  }
+}
 
 const PEN_COLORS = [
   '#142033',
@@ -287,6 +330,62 @@ export default function App() {
   const [showLibraryModal, setShowLibraryModal] = useState(false);
   const [insertModalTab, setInsertModalTab] = useState<InsertTab | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [toolbarConfig, setToolbarConfig] = useState<ToolbarConfig>(() => loadSavedToolbarConfig());
+  const [showToolbarCustomizer, setShowToolbarCustomizer] = useState(false);
+  const [middleToolbarOffset, setMiddleToolbarOffset] = useState({ x: 0, y: 0 });
+  const middleToolbarOffsetRef = useRef(middleToolbarOffset);
+  middleToolbarOffsetRef.current = middleToolbarOffset;
+  const floatingToolbarRef = useRef<HTMLDivElement | null>(null);
+
+  const [toolSettingsLayout, setToolSettingsLayout] = useState<ToolSettingsLayoutState>(() =>
+    loadSavedToolSettingsLayout(),
+  );
+  const toolSettingsLayoutRef = useRef(toolSettingsLayout);
+  toolSettingsLayoutRef.current = toolSettingsLayout;
+  const toolSettingsBoxRef = useRef<HTMLDivElement | null>(null);
+  const toolSettingsCollapsedBtnRef = useRef<HTMLButtonElement | null>(null);
+  const justDraggedToolSettingsRef = useRef(false);
+
+  const [bottomTrayExpanded, setBottomTrayExpanded] = useState(false);
+  const [bottomTrayHeight, setBottomTrayHeight] = useState(280);
+  const bottomTrayHeightRef = useRef(bottomTrayHeight);
+  bottomTrayHeightRef.current = bottomTrayHeight;
+  const [editingSlideId, setEditingSlideId] = useState<string | null>(null);
+  const [editingSlideTitle, setEditingSlideTitle] = useState('');
+  const [copiedSlide, setCopiedSlide] = useState<Slide | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(TOOLBAR_STORAGE_KEY, JSON.stringify(toolbarConfig));
+    } catch {
+      // ignore storage errors
+    }
+  }, [toolbarConfig]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(TOOL_SETTINGS_LAYOUT_KEY, JSON.stringify(toolSettingsLayout));
+    } catch {
+      // ignore storage errors
+    }
+  }, [toolSettingsLayout]);
+
+  const verticalToolbarWidth =
+    toolbarConfig.size === 'compact'
+      ? toolbarConfig.showLabels
+        ? 66
+        : 52
+      : toolbarConfig.size === 'large'
+        ? toolbarConfig.showLabels
+          ? 96
+          : 72
+        : toolbarConfig.showLabels
+          ? 82
+          : 60;
+  const leftToolbarPx =
+    !isReadOnlyLink && toolbarConfig.location === 'left' ? verticalToolbarWidth : 0;
+  const rightToolbarPx =
+    !isReadOnlyLink && toolbarConfig.location === 'right' ? verticalToolbarWidth : 0;
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -351,8 +450,8 @@ export default function App() {
   const detectMarginSide = useCallback(
     (clientX: number, includeToolbarZone = false): InkOverDockSide | null => {
       const rect = workspaceRowRef.current?.getBoundingClientRect();
-      const leftEdge = rect ? rect.left + (isReadOnlyLink ? 0 : 82) : 82;
-      const rightEdge = rect ? rect.right : window.innerWidth;
+      const leftEdge = rect ? rect.left + leftToolbarPx : leftToolbarPx;
+      const rightEdge = rect ? rect.right - rightToolbarPx : window.innerWidth - rightToolbarPx;
       const span = Math.max(300, rightEdge - leftEdge);
       const zone = Math.min(260, Math.max(150, span * 0.25));
 
@@ -364,7 +463,7 @@ export default function App() {
       }
       return null;
     },
-    [isReadOnlyLink],
+    [leftToolbarPx, rightToolbarPx],
   );
 
   const handleStartSplitResize = useCallback(
@@ -378,12 +477,11 @@ export default function App() {
 
       const onMove = (ev: PointerEvent) => {
         const rect = rowEl.getBoundingClientRect();
-        const toolbarW = isReadOnlyLink ? 0 : 82;
-        const usableWidth = Math.max(420, rect.width - toolbarW);
+        const usableWidth = Math.max(420, rect.width - leftToolbarPx - rightToolbarPx);
         const rawWidth =
           inkOverDockSide === 'left'
-            ? ev.clientX - (rect.left + toolbarW)
-            : rect.right - ev.clientX;
+            ? ev.clientX - (rect.left + leftToolbarPx)
+            : rect.right - rightToolbarPx - ev.clientX;
         const clampedWidth = Math.max(300, Math.min(usableWidth - 280, rawWidth));
         const pct = (clampedWidth / rect.width) * 100;
         setInkOverSplitPct(Number(pct.toFixed(2)));
@@ -401,8 +499,153 @@ export default function App() {
       window.addEventListener('pointerup', onUp);
       window.addEventListener('pointercancel', onUp);
     },
-    [inkOverDockSide, isReadOnlyLink],
+    [inkOverDockSide, leftToolbarPx, rightToolbarPx],
   );
+
+  const handleMiddleToolbarDrag = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const orig = { ...middleToolbarOffsetRef.current };
+    const onMove = (ev: PointerEvent) => {
+      setMiddleToolbarOffset({
+        x: orig.x + (ev.clientX - startX),
+        y: orig.y + (ev.clientY - startY),
+      });
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  }, []);
+
+  const handleFloatingToolbarResize = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>, edge: 'left' | 'right') => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const barEl = floatingToolbarRef.current;
+      const containerEl = mainRef.current;
+      if (!barEl) return;
+      const startX = e.clientX;
+      const startWidth = barEl.offsetWidth;
+      const startOffsetX = middleToolbarOffsetRef.current.x;
+      const maxW = Math.max(260, (containerEl?.clientWidth || window.innerWidth) - 24);
+      const minW = 210;
+      document.body.style.cursor = 'ew-resize';
+
+      const onMove = (ev: PointerEvent) => {
+        const dx = ev.clientX - startX;
+        const rawW = edge === 'right' ? startWidth + dx : startWidth - dx;
+        const nextW = Math.round(Math.max(minW, Math.min(maxW, rawW)));
+        const actualDelta = nextW - startWidth;
+        setMiddleToolbarOffset((prev) => ({
+          ...prev,
+          x: startOffsetX + (edge === 'right' ? actualDelta / 2 : -actualDelta / 2),
+        }));
+        setToolbarConfig((prev) => ({ ...prev, floatingWidthPx: nextW }));
+      };
+
+      const onUp = () => {
+        document.body.style.cursor = '';
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    },
+    [],
+  );
+
+  const handleToolSettingsDragStart = useCallback(
+    (e: React.PointerEvent<HTMLElement>, isCollapsedTrigger = false) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      e.stopPropagation();
+      if (!isCollapsedTrigger) {
+        e.preventDefault();
+      }
+      const mainEl = mainRef.current;
+      const hostEl = isCollapsedTrigger
+        ? toolSettingsCollapsedBtnRef.current
+        : toolSettingsBoxRef.current;
+      if (!mainEl || !hostEl) return;
+
+      const mainRect = mainEl.getBoundingClientRect();
+      const hostRect = hostEl.getBoundingClientRect();
+      const startLeft = hostRect.left - mainRect.left;
+      const startTop = hostRect.top - mainRect.top;
+      const startX = e.clientX;
+      const startY = e.clientY;
+      let dragging = false;
+      justDraggedToolSettingsRef.current = false;
+
+      const onMove = (ev: PointerEvent) => {
+        const dist = Math.hypot(ev.clientX - startX, ev.clientY - startY);
+        if (!dragging && dist < (isCollapsedTrigger ? 5 : 3)) return;
+        if (!dragging) {
+          dragging = true;
+          justDraggedToolSettingsRef.current = true;
+        }
+        const curMainRect = mainEl.getBoundingClientRect();
+        const curW = hostEl.offsetWidth || hostRect.width;
+        const curH = hostEl.offsetHeight || hostRect.height;
+        const maxX = Math.max(8, curMainRect.width - curW - 8);
+        const maxY = Math.max(8, curMainRect.height - curH - 8);
+        const nextX = Math.round(Math.max(8, Math.min(maxX, startLeft + (ev.clientX - startX))));
+        const nextY = Math.round(Math.max(8, Math.min(maxY, startTop + (ev.clientY - startY))));
+        setToolSettingsLayout((prev) => ({ ...prev, x: nextX, y: nextY }));
+      };
+
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        if (dragging) {
+          window.setTimeout(() => {
+            justDraggedToolSettingsRef.current = false;
+          }, 60);
+        }
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    },
+    [],
+  );
+
+  const handleBottomTrayResize = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const startY = e.clientY;
+    const startH = bottomTrayHeightRef.current;
+    document.body.style.cursor = 'ns-resize';
+
+    const onMove = (ev: PointerEvent) => {
+      const nextH = Math.round(Math.max(200, Math.min(520, startH + (startY - ev.clientY))));
+      setBottomTrayHeight(nextH);
+    };
+
+    const onUp = () => {
+      document.body.style.cursor = '';
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  }, []);
 
   const handleInkOverButtonPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
@@ -453,7 +696,8 @@ export default function App() {
   // Slide drag-to-reorder state & refs (pointer-based so mouse, stylus & touch all work)
   const [dragSlideIdx, setDragSlideIdx] = useState<number | null>(null);
   const [dropTargetIdx, setDropTargetIdx] = useState<number | null>(null);
-  const slideChipRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const slideChipRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const organizerCardRefs = useRef<Map<string, HTMLElement>>(new Map());
   const slideDragRef = useRef<{
     fromIdx: number;
     startX: number;
@@ -836,6 +1080,130 @@ export default function App() {
     [deck.slides, currentSlideIdx],
   );
 
+  const renameSlide = useCallback((slideId: string, rawTitle: string) => {
+    const trimmed = rawTitle.trim();
+    if (!trimmed) return;
+    isDirtyRef.current = true;
+    setDeck((prev) => {
+      const target = prev.slides.find((s) => s.id === slideId);
+      if (!target || target.title === trimmed) return prev;
+      setUndoStack((u) => [...u.slice(-24), prev.slides]);
+      setRedoStack([]);
+      return {
+        ...prev,
+        slides: prev.slides.map((s) => (s.id === slideId ? { ...s, title: trimmed } : s)),
+        updatedAtMs: Date.now(),
+      };
+    });
+  }, []);
+
+  const startSlideRename = useCallback(
+    (slide: Slide) => {
+      if (isReadOnlyLink) return;
+      setEditingSlideId(slide.id);
+      setEditingSlideTitle(slide.title);
+    },
+    [isReadOnlyLink],
+  );
+
+  const commitSlideRename = useCallback(() => {
+    if (!editingSlideId) return;
+    renameSlide(editingSlideId, editingSlideTitle);
+    setEditingSlideId(null);
+  }, [editingSlideId, editingSlideTitle, renameSlide]);
+
+  const cancelSlideRename = useCallback(() => {
+    setEditingSlideId(null);
+  }, []);
+
+  const cloneSlideWithFreshIds = useCallback((source: Slide, titleSuffix = ' (Copy)'): Slide => {
+    const cloned = JSON.parse(JSON.stringify(source)) as Slide;
+    return {
+      ...cloned,
+      id: createId('slide'),
+      title: `${source.title}${titleSuffix}`,
+      strokes: (cloned.strokes || []).map((st) => ({
+        ...st,
+        id: createId('st'),
+      })),
+      elements: (cloned.elements || []).map((el) => ({
+        ...el,
+        id: createId('el'),
+      })),
+    };
+  }, []);
+
+  const duplicateSlideAt = useCallback(
+    (idx: number) => {
+      const target = deck.slides[idx];
+      if (!target) return;
+      isDirtyRef.current = true;
+      setUndoStack((u) => [...u.slice(-24), deck.slides]);
+      setRedoStack([]);
+      const copy = cloneSlideWithFreshIds(target);
+      const nextSlides = [...deck.slides];
+      nextSlides.splice(idx + 1, 0, copy);
+      setDeck((prev) => ({
+        ...prev,
+        slides: nextSlides.map((s, i) => ({ ...s, order: i })),
+        updatedAtMs: Date.now(),
+      }));
+      setCurrentSlideIdx(idx + 1);
+      setSelectedElementId(null);
+    },
+    [cloneSlideWithFreshIds, deck.slides],
+  );
+
+  const deleteSlideAt = useCallback(
+    (idx: number) => {
+      if (deck.slides.length <= 1) return;
+      isDirtyRef.current = true;
+      setUndoStack((u) => [...u.slice(-24), deck.slides]);
+      setRedoStack([]);
+      const nextSlides = deck.slides
+        .filter((_, sIdx) => sIdx !== idx)
+        .map((s, i) => ({ ...s, order: i }));
+      setDeck((prev) => ({ ...prev, slides: nextSlides, updatedAtMs: Date.now() }));
+      setCurrentSlideIdx((cur) => {
+        if (cur === idx) return Math.max(0, idx - 1);
+        if (cur > idx) return cur - 1;
+        return Math.min(cur, nextSlides.length - 1);
+      });
+      setSelectedElementId(null);
+    },
+    [deck.slides],
+  );
+
+  const copySlideToClipboard = useCallback(
+    (slide: Slide) => {
+      setCopiedSlide(JSON.parse(JSON.stringify(slide)) as Slide);
+      showToast(`Copied "${slide.title}" — click Paste to insert a copy.`);
+    },
+    [showToast],
+  );
+
+  const pasteSlideAfter = useCallback(
+    (afterIdx: number) => {
+      if (!copiedSlide) return;
+      isDirtyRef.current = true;
+      setUndoStack((u) => [...u.slice(-24), deck.slides]);
+      setRedoStack([]);
+      const pasted = cloneSlideWithFreshIds(copiedSlide);
+      const insertAt = Math.max(0, Math.min(deck.slides.length, afterIdx + 1));
+      const nextSlides = [...deck.slides];
+      nextSlides.splice(insertAt, 0, pasted);
+      setDeck((prev) => ({
+        ...prev,
+        slides: nextSlides.map((s, i) => ({ ...s, order: i })),
+        updatedAtMs: Date.now(),
+      }));
+      setCurrentSlideIdx(insertAt);
+      setSelectedElementId(null);
+      showToast(`Pasted "${pasted.title}"`);
+    },
+    [cloneSlideWithFreshIds, copiedSlide, deck.slides, showToast],
+  );
+
   const insertBoardElement = (el: BoardElement) => {
     handleSlideChange(
       (prev) => ({
@@ -1146,6 +1514,41 @@ export default function App() {
       cancelAnimationFrame(raf2);
     };
   }, [fitWidthRequestNonce, fitWidthToViewport]);
+
+  // Keep dragged Tool Settings box/bar inside the canvas viewport when resizing or toggling orientation
+  useEffect(() => {
+    const clampPos = () => {
+      const mainEl = mainRef.current;
+      const hostEl = toolSettingsCollapsed
+        ? toolSettingsCollapsedBtnRef.current
+        : toolSettingsBoxRef.current;
+      const layout = toolSettingsLayoutRef.current;
+      if (!mainEl || !hostEl || layout.x === null || layout.y === null) return;
+      const maxX = Math.max(8, mainEl.clientWidth - hostEl.offsetWidth - 8);
+      const maxY = Math.max(8, mainEl.clientHeight - hostEl.offsetHeight - 8);
+      const clampedX = Math.round(Math.max(8, Math.min(maxX, layout.x)));
+      const clampedY = Math.round(Math.max(8, Math.min(maxY, layout.y)));
+      if (clampedX !== layout.x || clampedY !== layout.y) {
+        setToolSettingsLayout((prev) => ({ ...prev, x: clampedX, y: clampedY }));
+      }
+    };
+
+    const raf = requestAnimationFrame(clampPos);
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(clampPos) : null;
+    if (ro && mainRef.current) ro.observe(mainRef.current);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro?.disconnect();
+    };
+  }, [
+    toolSettingsCollapsed,
+    toolSettingsLayout.orientation,
+    toolMode,
+    inkOverMode,
+    inkOverSplitPct,
+    bottomTrayExpanded,
+    bottomTrayHeight,
+  ]);
 
   const handleToggleDesmosMargin = useCallback(() => {
     closeAllToolMenus();
@@ -1744,6 +2147,21 @@ export default function App() {
                       </span>
                     </span>
                   </label>
+                  {!isReadOnlyLink && (
+                    <div className="pt-2 border-t border-slate-200 dark:border-slate-700">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          closeAllToolMenus();
+                          setShowToolbarCustomizer(true);
+                        }}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 flex items-center justify-center gap-1.5"
+                      >
+                        <Settings2 className="w-3.5 h-3.5 text-[#155DFC]" />
+                        Customize Drawing Toolbar...
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -1897,522 +2315,898 @@ export default function App() {
         </header>
       )}
 
-      {/* Main Board Area */}
-      <div ref={workspaceRowRef} className="flex-1 relative flex min-h-0 overflow-hidden">
-        {/* Left Drawing Toolbar (Available in BOTH Edit Mode and Present Mode!) */}
-        {!isReadOnlyLink && (
-          <aside className="order-1 w-[82px] bg-white dark:bg-[#0F172A] border-r border-slate-200 dark:border-slate-800 flex flex-col items-center py-1.5 gap-0.5 z-30 shrink-0">
-            <ToolButton
-              active={toolMode === 'select'}
-              onClick={() => {
-                setToolMode('select');
-                closeAllToolMenus();
-              }}
-              label="Select"
-              tooltip="Select, Drag Box for Ink, or Move Objects"
-              icon={MousePointer2}
-            />
-            <ToolButton
-              active={toolMode === 'pan'}
-              onClick={() => {
-                setSelectedStrokeIds([]);
-                setToolMode('pan');
-                closeAllToolMenus();
-              }}
-              label="Pan"
-              tooltip="Pan Page"
-              icon={Hand}
-            />
+      {/* Main Board Area (supports Top, Bottom, Left, Right, or Floating Middle Toolbar) */}
+      {(() => {
+        const isHorizontalBar =
+          toolbarConfig.location === 'top' ||
+          toolbarConfig.location === 'bottom' ||
+          toolbarConfig.location === 'middle';
+        const isDarkToolbar = toolbarConfig.appearance === 'dark';
+        const surfaceClasses =
+          toolbarConfig.appearance === 'dark'
+            ? 'bg-[#0F172A] text-slate-100 border-slate-800'
+            : toolbarConfig.appearance === 'frosted'
+              ? 'bg-white/85 dark:bg-[#0F172A]/85 backdrop-blur-md border-slate-200/80 dark:border-slate-800/80'
+              : 'bg-white dark:bg-[#0F172A] border-slate-200 dark:border-slate-800';
 
-            {/* Pen (opens persistent vertical Tool Settings rail) */}
-            <ToolButton
-              active={toolMode === 'pen'}
-              onClick={() => {
-                closeAllToolMenus();
-                setSelectedStrokeIds([]);
-                if (toolMode === 'pen') {
-                  setToolSettingsCollapsed((c) => !c);
-                } else {
-                  setToolMode('pen');
-                  setToolSettingsCollapsed(false);
-                }
-              }}
-              label="Pen"
-              tooltip="Pen & Highlighters (vertical Tool Settings stay open while drawing)"
-              icon={penType === 'highlighter' ? Highlighter : Pen}
-            />
+        const shapeMenuPosClass =
+          toolbarConfig.location === 'right'
+            ? 'right-full mr-2 top-0'
+            : toolbarConfig.location === 'top'
+              ? 'top-full mt-2 left-0'
+              : toolbarConfig.location === 'bottom' || toolbarConfig.location === 'middle'
+                ? 'bottom-full mb-2 left-0'
+                : 'left-full ml-2 top-0';
 
-            {/* Eraser (opens persistent vertical Tool Settings rail; Circle-to-Erase built in) */}
-            <ToolButton
-              active={toolMode === 'eraser'}
-              onClick={() => {
-                closeAllToolMenus();
-                setSelectedStrokeIds([]);
-                if (toolMode === 'eraser') {
-                  setToolSettingsCollapsed((c) => !c);
-                } else {
-                  setToolMode('eraser');
-                  setToolSettingsCollapsed(false);
-                }
-              }}
-              label="Eraser"
-              tooltip="Eraser (Drag to erase or draw a circle & tap to erase inside)"
-              icon={Eraser}
-            />
+        const renderToolbarButton = (toolId: ToolbarToolId) => {
+          const btnProps = {
+            size: toolbarConfig.size,
+            showLabel: toolbarConfig.showLabels,
+            horizontal: isHorizontalBar,
+            isDarkSurface: isDarkToolbar,
+          };
 
-            {/* Quick Erase All Ink Button on Left Bar */}
-            <ToolButton
-              active={false}
-              onClick={() => {
-                closeAllToolMenus();
-                setSelectedStrokeIds([]);
-                if (currentSlide.strokes.length === 0) {
-                  showToast('No ink on this slide to clear.');
-                  return;
-                }
-                handleSlideChange((prev) => ({ ...prev, strokes: [] }), true);
-                showToast('Cleared all ink on slide (tap Undo to restore)');
-              }}
-              label="Clear Ink"
-              tooltip="Quick Erase All Ink on Slide"
-              icon={Trash2}
-            />
+          switch (toolId) {
+            case 'select':
+              return (
+                <ToolButton
+                  key={toolId}
+                  {...btnProps}
+                  active={toolMode === 'select'}
+                  onClick={() => {
+                    setToolMode('select');
+                    closeAllToolMenus();
+                  }}
+                  label="Select"
+                  tooltip="Select, Drag Box for Ink, or Move Objects"
+                  icon={MousePointer2}
+                />
+              );
+            case 'pan':
+              return (
+                <ToolButton
+                  key={toolId}
+                  {...btnProps}
+                  active={toolMode === 'pan'}
+                  onClick={() => {
+                    setSelectedStrokeIds([]);
+                    setToolMode('pan');
+                    closeAllToolMenus();
+                  }}
+                  label="Pan"
+                  tooltip="Pan Page"
+                  icon={Hand}
+                />
+              );
+            case 'pen':
+              return (
+                <ToolButton
+                  key={toolId}
+                  {...btnProps}
+                  active={toolMode === 'pen'}
+                  onClick={() => {
+                    closeAllToolMenus();
+                    setSelectedStrokeIds([]);
+                    if (toolMode === 'pen') {
+                      setToolSettingsCollapsed((c) => !c);
+                    } else {
+                      setToolMode('pen');
+                      setToolSettingsCollapsed(false);
+                    }
+                  }}
+                  label="Pen"
+                  tooltip="Pen & Highlighters (vertical Tool Settings stay open while drawing)"
+                  icon={penType === 'highlighter' ? Highlighter : Pen}
+                />
+              );
+            case 'eraser':
+              return (
+                <ToolButton
+                  key={toolId}
+                  {...btnProps}
+                  active={toolMode === 'eraser'}
+                  onClick={() => {
+                    closeAllToolMenus();
+                    setSelectedStrokeIds([]);
+                    if (toolMode === 'eraser') {
+                      setToolSettingsCollapsed((c) => !c);
+                    } else {
+                      setToolMode('eraser');
+                      setToolSettingsCollapsed(false);
+                    }
+                  }}
+                  label="Eraser"
+                  tooltip="Eraser (Drag to erase or draw a circle & tap to erase inside)"
+                  icon={Eraser}
+                />
+              );
+            case 'clear-ink':
+              return (
+                <ToolButton
+                  key={toolId}
+                  {...btnProps}
+                  active={false}
+                  onClick={() => {
+                    closeAllToolMenus();
+                    setSelectedStrokeIds([]);
+                    if (currentSlide.strokes.length === 0) {
+                      showToast('No ink on this slide to clear.');
+                      return;
+                    }
+                    handleSlideChange((prev) => ({ ...prev, strokes: [] }), true);
+                    showToast('Cleared all ink on slide (tap Undo to restore)');
+                  }}
+                  label="Clear Ink"
+                  tooltip="Quick Erase All Ink on Slide"
+                  icon={Trash2}
+                />
+              );
+            case 'clear-obj':
+              return (
+                <ToolButton
+                  key={toolId}
+                  {...btnProps}
+                  active={false}
+                  onClick={() => {
+                    closeAllToolMenus();
+                    if (currentSlide.elements.length === 0) {
+                      setSelectedElementId(null);
+                      showToast('No objects on this slide to clear.');
+                      return;
+                    }
+                    const unlockedCount = currentSlide.elements.filter((el) => !el.locked).length;
+                    if (unlockedCount === 0) {
+                      showToast('All objects on this slide are locked.');
+                      return;
+                    }
+                    const selectedEl = currentSlide.elements.find((el) => el.id === selectedElementId);
+                    if (!selectedEl?.locked) {
+                      setSelectedElementId(null);
+                    }
+                    const lockedCount = currentSlide.elements.length - unlockedCount;
+                    handleSlideChange(
+                      (prev) => ({
+                        ...prev,
+                        elements: prev.elements.filter((el) => Boolean(el.locked)),
+                      }),
+                      true,
+                    );
+                    showToast(
+                      lockedCount > 0
+                        ? `Cleared ${unlockedCount} unlocked object${unlockedCount === 1 ? '' : 's'} (${lockedCount} locked kept)`
+                        : 'Cleared all unlocked objects (tap Undo to restore)',
+                    );
+                  }}
+                  label="Clear Obj"
+                  tooltip="Clear Unlocked Shapes, Lines, Text & Objects on Slide"
+                  icon={SquareX}
+                />
+              );
+            case 'shapes':
+              return (
+                <div key={toolId} className="relative">
+                  <ToolButton
+                    {...btnProps}
+                    active={toolMode === 'shape'}
+                    onClick={() => {
+                      const next = toolMode === 'shape' ? !showShapeMenu : true;
+                      closeAllToolMenus();
+                      setSelectedStrokeIds([]);
+                      setToolMode('shape');
+                      setShowShapeMenu(next);
+                    }}
+                    label="Shapes"
+                    tooltip="Categorized Shapes & Lines"
+                    icon={Shapes}
+                  />
+                  {showShapeMenu && (
+                    <div
+                      className={`absolute ${shapeMenuPosClass} w-64 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-3 z-50 space-y-3 max-h-[70vh] overflow-y-auto`}
+                    >
+                      {SHAPE_CATEGORIES.map((group) => (
+                        <div key={group.category}>
+                          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 px-2 mb-1">
+                            {group.category}
+                          </div>
+                          <div className="space-y-1">
+                            {group.items.map((opt) => (
+                              <button
+                                key={opt.kind}
+                                type="button"
+                                onClick={() => {
+                                  setShapeKind(opt.kind);
+                                  setToolMode('shape');
+                                  setShowShapeMenu(false);
+                                }}
+                                className={`w-full text-left px-3 py-2 rounded-xl text-sm font-medium ${
+                                  shapeKind === opt.kind && toolMode === 'shape'
+                                    ? 'bg-blue-700 text-white'
+                                    : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            case 'text':
+              return (
+                <ToolButton
+                  key={toolId}
+                  {...btnProps}
+                  active={toolMode === 'text'}
+                  onClick={() => {
+                    setSelectedStrokeIds([]);
+                    setToolMode('text');
+                    closeAllToolMenus();
+                  }}
+                  label="Text"
+                  tooltip="Text & Formula Box (Click text to edit)"
+                  icon={Type}
+                />
+              );
+            case 'laser':
+              return (
+                <ToolButton
+                  key={toolId}
+                  {...btnProps}
+                  active={toolMode === 'laser'}
+                  onClick={() => {
+                    setSelectedStrokeIds([]);
+                    setToolMode('laser');
+                    closeAllToolMenus();
+                  }}
+                  label="Laser"
+                  tooltip="Laser Pointer"
+                  icon={CircleDot}
+                />
+              );
+            case 'insert':
+              return (
+                <ToolButton
+                  key={toolId}
+                  {...btnProps}
+                  active={false}
+                  onClick={() => {
+                    closeAllToolMenus();
+                    setInsertModalTab('model3d');
+                  }}
+                  label="Insert"
+                  tooltip="Insert 3D Model / Graph / Sorting Game / Media"
+                  icon={Box}
+                />
+              );
+            case 'inkover':
+              return (
+                <div
+                  key={toolId}
+                  onPointerDown={handleInkOverButtonPointerDown}
+                  className="flex justify-center cursor-grab active:cursor-grabbing"
+                >
+                  <ToolButton
+                    {...btnProps}
+                    active={inkOverMode !== 'closed'}
+                    onClick={() => {
+                      if (inkOverDraggedRef.current) {
+                        inkOverDraggedRef.current = false;
+                        return;
+                      }
+                      closeAllToolMenus();
+                      setInkOverMode((m) => (m === 'closed' ? 'overlay' : 'closed'));
+                    }}
+                    label="InkOver"
+                    tooltip="Click for InkOver, or drag to the left or right margin for an adjustable split window"
+                    icon={Globe}
+                  />
+                </div>
+              );
+            case 'desmos':
+              return (
+                <ToolButton
+                  key={toolId}
+                  {...btnProps}
+                  active={
+                    inkOverMode === 'docked' &&
+                    inkOverDockSide === 'right' &&
+                    inkOverActiveUrl.toLowerCase().includes('desmos.com')
+                  }
+                  activeVariant="emerald"
+                  onClick={handleToggleDesmosMargin}
+                  label="Desmos"
+                  tooltip="Toggle Desmos Calculator in right margin and fit canvas horizontally"
+                  icon={DesmosIcon}
+                />
+              );
+            case 'undo':
+              return (
+                <ToolButton
+                  key={toolId}
+                  {...btnProps}
+                  active={false}
+                  disabled={undoStack.length === 0}
+                  onClick={handleUndo}
+                  label="Undo"
+                  tooltip="Undo"
+                  icon={Undo2}
+                />
+              );
+            case 'redo':
+              return (
+                <ToolButton
+                  key={toolId}
+                  {...btnProps}
+                  active={false}
+                  disabled={redoStack.length === 0}
+                  onClick={handleRedo}
+                  label="Redo"
+                  tooltip="Redo"
+                  icon={Redo2}
+                />
+              );
+            case 'ruler':
+              return (
+                <ToolButton
+                  key={toolId}
+                  {...btnProps}
+                  active={virtualTools.ruler}
+                  onClick={() => {
+                    closeAllToolMenus();
+                    setVirtualTools((t) => ({ ...t, ruler: !t.ruler }));
+                  }}
+                  label="Ruler"
+                  tooltip="Toggle Virtual Ruler"
+                  icon={Ruler}
+                />
+              );
+            case 'protractor':
+              return (
+                <ToolButton
+                  key={toolId}
+                  {...btnProps}
+                  active={virtualTools.protractor}
+                  onClick={() => {
+                    closeAllToolMenus();
+                    setVirtualTools((t) => ({ ...t, protractor: !t.protractor }));
+                  }}
+                  label="Protractor"
+                  tooltip="Toggle Protractor"
+                  icon={Highlighter}
+                />
+              );
+            case 'compass':
+              return (
+                <ToolButton
+                  key={toolId}
+                  {...btnProps}
+                  active={virtualTools.compass}
+                  onClick={() => {
+                    closeAllToolMenus();
+                    setVirtualTools((t) => ({ ...t, compass: !t.compass }));
+                  }}
+                  label="Compass"
+                  tooltip="Toggle Virtual Compass"
+                  icon={Compass}
+                />
+              );
+            case 'graph':
+              return (
+                <ToolButton
+                  key={toolId}
+                  {...btnProps}
+                  active={false}
+                  onClick={() => {
+                    closeAllToolMenus();
+                    setInsertModalTab('graph');
+                  }}
+                  label="Graph"
+                  tooltip="Insert XY Graph"
+                  icon={TrendingUp}
+                />
+              );
+            case 'fit-width':
+              return (
+                <ToolButton
+                  key={toolId}
+                  {...btnProps}
+                  active={false}
+                  onClick={() => {
+                    closeAllToolMenus();
+                    fitWidthToViewport();
+                  }}
+                  label="Fit"
+                  tooltip="Fit Slide Horizontally"
+                  icon={MoveHorizontal}
+                />
+              );
+            case 'add-slide':
+              return (
+                <ToolButton
+                  key={toolId}
+                  {...btnProps}
+                  active={false}
+                  onClick={() => {
+                    closeAllToolMenus();
+                    addSlide();
+                  }}
+                  label="New Slide"
+                  tooltip="Add New Blank Slide"
+                  icon={Plus}
+                />
+              );
+          }
+        };
 
-            {/* Quick Clear Objects Button on Left Bar (only clears unlocked objects) */}
-            <ToolButton
-              active={false}
-              onClick={() => {
-                closeAllToolMenus();
-                if (currentSlide.elements.length === 0) {
-                  setSelectedElementId(null);
-                  showToast('No objects on this slide to clear.');
-                  return;
-                }
-                const unlockedCount = currentSlide.elements.filter((el) => !el.locked).length;
-                if (unlockedCount === 0) {
-                  showToast('All objects on this slide are locked.');
-                  return;
-                }
-                const selectedEl = currentSlide.elements.find((el) => el.id === selectedElementId);
-                if (!selectedEl?.locked) {
-                  setSelectedElementId(null);
-                }
-                const lockedCount = currentSlide.elements.length - unlockedCount;
-                handleSlideChange(
-                  (prev) => ({
-                    ...prev,
-                    elements: prev.elements.filter((el) => Boolean(el.locked)),
-                  }),
-                  true,
-                );
-                showToast(
-                  lockedCount > 0
-                    ? `Cleared ${unlockedCount} unlocked object${unlockedCount === 1 ? '' : 's'} (${lockedCount} locked kept)`
-                    : 'Cleared all unlocked objects (tap Undo to restore)',
-                );
-              }}
-              label="Clear Obj"
-              tooltip="Clear Unlocked Shapes, Lines, Text & Objects on Slide"
-              icon={SquareX}
-            />
+        const customizeButton = (
+          <ToolButton
+            key="__customize__"
+            size={toolbarConfig.size}
+            showLabel={toolbarConfig.showLabels}
+            horizontal={isHorizontalBar}
+            isDarkSurface={isDarkToolbar}
+            active={showToolbarCustomizer}
+            onClick={() => {
+              closeAllToolMenus();
+              setShowToolbarCustomizer(true);
+            }}
+            label="Edit"
+            tooltip="Customize Toolbar (Size, Location, Tools)"
+            icon={Settings2}
+          />
+        );
 
-            {/* Categorized Shapes + Flyout */}
-            <div className="relative">
-              <ToolButton
-                active={toolMode === 'shape'}
-                onClick={() => {
-                  const next = toolMode === 'shape' ? !showShapeMenu : true;
-                  closeAllToolMenus();
-                  setSelectedStrokeIds([]);
-                  setToolMode('shape');
-                  setShowShapeMenu(next);
-                }}
-                label="Shapes"
-                tooltip="Categorized Shapes & Lines"
-                icon={Shapes}
-              />
-              {showShapeMenu && (
-                <div className="absolute left-[80px] top-0 w-64 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-3 z-50 space-y-3 max-h-[75vh] overflow-y-auto">
-                  {SHAPE_CATEGORIES.map((group) => (
-                    <div key={group.category}>
-                      <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 px-2 mb-1">
-                        {group.category}
+        const renderSideAside = (side: 'left' | 'right') => (
+          <aside
+            style={{ width: verticalToolbarWidth }}
+            className={`${side === 'left' ? 'order-1 border-r' : 'order-5 border-l'} ${surfaceClasses} flex flex-col items-center py-1.5 gap-0.5 z-30 shrink-0 ${
+              toolbarConfig.alignCenter ? 'justify-center' : 'justify-start'
+            }`}
+          >
+            {toolbarConfig.tools.map((id) => renderToolbarButton(id))}
+            <div
+              className={`w-10 h-[1px] my-0.5 ${
+                isDarkToolbar ? 'bg-slate-700' : 'bg-slate-200 dark:bg-slate-700'
+              }`}
+            />
+            {customizeButton}
+          </aside>
+        );
+
+        const renderHorizontalBar = (edge: 'top' | 'bottom') => (
+          <aside
+            className={`${edge === 'top' ? 'border-b' : 'border-t'} ${surfaceClasses} px-2.5 py-1 flex flex-wrap items-center gap-1 z-30 shrink-0 ${
+              toolbarConfig.alignCenter ? 'justify-center' : 'justify-start'
+            }`}
+          >
+            {toolbarConfig.tools.map((id) => renderToolbarButton(id))}
+            <div
+              className={`h-6 w-[1px] mx-0.5 ${
+                isDarkToolbar ? 'bg-slate-700' : 'bg-slate-200 dark:bg-slate-700'
+              }`}
+            />
+            {customizeButton}
+          </aside>
+        );
+
+        return (
+          <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+            {!isReadOnlyLink && toolbarConfig.location === 'top' && renderHorizontalBar('top')}
+
+            <div ref={workspaceRowRef} className="flex-1 relative flex min-h-0 overflow-hidden">
+              {!isReadOnlyLink && toolbarConfig.location === 'left' && renderSideAside('left')}
+
+              {/* Canvas Viewport */}
+              <main
+                ref={mainRef}
+                className={`flex-1 relative min-w-0 min-h-0 ${
+                  inkOverMode === 'docked' && inkOverDockSide === 'left' ? 'order-4' : 'order-2'
+                }`}
+              >
+                <WhiteboardCanvas
+                  slide={currentSlide}
+                  toolMode={toolMode}
+                  penType={penType}
+                  penColor={penColor}
+                  penSize={penSize}
+                  eraserSize={eraserSize}
+                  shapeKind={shapeKind}
+                  gestureSettings={gestureSettings}
+                  readOnly={isReadOnlyLink}
+                  onChangeSlide={handleSlideChange}
+                  onPlotPointsFromTable={handlePlotPointsFromTable}
+                  selectedElementId={selectedElementId}
+                  onSelectElement={setSelectedElementId}
+                  viewport={viewport}
+                  onViewportChange={setViewport}
+                  onStartCanvasInteraction={closeAllToolMenus}
+                  selectedStrokeIds={selectedStrokeIds}
+                  onSelectStrokes={setSelectedStrokeIds}
+                  darkMode={theme === 'dark'}
+                  onWebframeDragMove={handleWebframeDragMove}
+                  onWebframeDropToMargin={handleWebframeDropToMargin}
+                  onDockWebframeToSide={dockSavedWebframeToSide}
+                />
+
+                {/* Persistent Draggable Tool Settings Bar / Box (Vertical or Horizontal) */}
+                {!isReadOnlyLink && (toolMode === 'pen' || toolMode === 'shape' || toolMode === 'eraser') && (() => {
+                  const hasCustomPos = toolSettingsLayout.x !== null && toolSettingsLayout.y !== null;
+                  const defaultPosClass =
+                    toolbarConfig.location === 'right' ? 'top-2.5 right-2.5' : 'top-2.5 left-2.5';
+                  const customPosStyle = hasCustomPos
+                    ? { left: toolSettingsLayout.x!, top: toolSettingsLayout.y! }
+                    : undefined;
+                  const isHorizontalSettings = toolSettingsLayout.orientation === 'horizontal';
+                  const headerTitle =
+                    toolMode === 'eraser' ? 'Eraser' : toolMode === 'shape' ? 'Shape' : 'Pen';
+
+                  if (toolSettingsCollapsed) {
+                    return (
+                      <button
+                        ref={toolSettingsCollapsedBtnRef}
+                        type="button"
+                        style={customPosStyle}
+                        onPointerDown={(e) => handleToolSettingsDragStart(e, true)}
+                        onClick={() => {
+                          if (justDraggedToolSettingsRef.current) return;
+                          setToolSettingsCollapsed(false);
+                        }}
+                        className={`absolute ${
+                          hasCustomPos ? '' : defaultPosClass
+                        } z-20 px-2.5 py-2 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border border-slate-200 dark:border-slate-700 rounded-xl shadow-md flex flex-col items-center gap-1 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-grab active:cursor-grabbing touch-none select-none`}
+                        title="Click to open Tool Settings · Drag anywhere on canvas"
+                        aria-label="Show or drag Tool Settings"
+                      >
+                        <SlidersHorizontal className="w-4 h-4 text-[#155DFC]" />
+                        <span className="text-[10px] font-semibold leading-none">Settings</span>
+                      </button>
+                    );
+                  }
+
+                  return (
+                    <div
+                      ref={toolSettingsBoxRef}
+                      style={customPosStyle}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      className={`absolute ${hasCustomPos ? '' : defaultPosClass} z-20 ${
+                        isHorizontalSettings
+                          ? 'max-w-[calc(100%-16px)] overflow-x-auto px-2.5 py-1.5 flex flex-row items-center gap-2'
+                          : 'w-[82px] max-h-[calc(100%-16px)] overflow-y-auto p-1.5 flex flex-col items-center gap-1.5'
+                      } bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border border-slate-200 dark:border-slate-700 rounded-2xl shadow-lg select-none`}
+                      aria-label="Tool Settings"
+                    >
+                      {/* Draggable Header + Orientation Toggle + Collapse */}
+                      <div
+                        onPointerDown={(e) => handleToolSettingsDragStart(e, false)}
+                        onDoubleClick={() =>
+                          setToolSettingsLayout((prev) => ({ ...prev, x: null, y: null }))
+                        }
+                        title="Drag to move anywhere on canvas (double-click to reset position)"
+                        className={`${
+                          isHorizontalSettings
+                            ? 'flex flex-col items-center gap-1 pr-2 border-r border-slate-200 dark:border-slate-700 shrink-0'
+                            : 'w-full flex flex-col items-center gap-0.5 px-0.5 pt-0.5'
+                        } cursor-grab active:cursor-grabbing touch-none`}
+                      >
+                        {!isHorizontalSettings && (
+                          <div className="w-full flex items-center justify-center text-slate-400">
+                            <GripHorizontal className="w-3.5 h-3.5" />
+                          </div>
+                        )}
+                        <div className="w-full flex items-center justify-between gap-1">
+                          <span className="inline-flex items-center gap-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                            {isHorizontalSettings && (
+                              <GripVertical className="w-3 h-3 text-slate-400" />
+                            )}
+                            <span>{headerTitle}</span>
+                          </span>
+                          <div
+                            onPointerDown={(e) => e.stopPropagation()}
+                            className="flex items-center gap-0.5 shrink-0"
+                          >
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setToolSettingsLayout((prev) => ({
+                                  ...prev,
+                                  orientation:
+                                    prev.orientation === 'vertical' ? 'horizontal' : 'vertical',
+                                }))
+                              }
+                              className="w-4.5 h-4.5 rounded-md flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                              title={
+                                isHorizontalSettings
+                                  ? 'Switch Tool Settings to Vertical'
+                                  : 'Switch Tool Settings to Horizontal'
+                              }
+                              aria-label="Toggle Tool Settings orientation"
+                            >
+                              {isHorizontalSettings ? (
+                                <ArrowUpDown className="w-3 h-3" />
+                              ) : (
+                                <ArrowLeftRight className="w-3 h-3" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setToolSettingsCollapsed(true)}
+                              className="w-4.5 h-4.5 rounded-md flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                              title="Minimize Tool Settings"
+                              aria-label="Minimize Tool Settings"
+                            >
+                              {isHorizontalSettings ? (
+                                <ChevronUp className="w-3.5 h-3.5" />
+                              ) : toolbarConfig.location === 'right' ? (
+                                <ChevronRight className="w-3.5 h-3.5" />
+                              ) : (
+                                <ChevronLeft className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          </div>
+                        </div>
                       </div>
-                      <div className="space-y-1">
-                        {group.items.map((opt) => (
+
+                      {toolMode === 'pen' || toolMode === 'shape' ? (
+                        <>
+                          {/* Pen Types */}
+                          {toolMode === 'pen' && (
+                            <>
+                              <div
+                                className={
+                                  isHorizontalSettings
+                                    ? 'flex items-center gap-1 shrink-0'
+                                    : 'grid grid-cols-2 gap-1 w-full'
+                                }
+                              >
+                                {(
+                                  [
+                                    { id: 'ballpoint', label: 'Standard Pen', Icon: Pen },
+                                    { id: 'calligraphy', label: 'Calligraphy Pen', Icon: Feather },
+                                    { id: 'highlighter', label: 'Highlighter', Icon: Highlighter },
+                                    { id: 'chalk', label: 'Crayon / Chalk', Icon: Pencil },
+                                  ] as const
+                                ).map(({ id, label, Icon }) => (
+                                  <button
+                                    key={id}
+                                    type="button"
+                                    onClick={() => {
+                                      setPenType(id);
+                                      setToolMode('pen');
+                                    }}
+                                    title={label}
+                                    aria-label={label}
+                                    className={`h-7 ${
+                                      isHorizontalSettings ? 'w-7' : ''
+                                    } rounded-lg flex items-center justify-center transition-colors ${
+                                      penType === id
+                                        ? 'bg-[#155DFC] text-white shadow-2xs'
+                                        : 'bg-slate-100/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                                    }`}
+                                  >
+                                    <Icon className="w-3.5 h-3.5" />
+                                  </button>
+                                ))}
+                              </div>
+                              <div
+                                className={
+                                  isHorizontalSettings
+                                    ? 'w-[1px] h-7 bg-slate-200 dark:bg-slate-700 shrink-0'
+                                    : 'w-11 h-[1px] bg-slate-200 dark:bg-slate-700'
+                                }
+                              />
+                            </>
+                          )}
+
+                          {/* Ink Color Swatches + Custom Color */}
+                          <div
+                            className={
+                              isHorizontalSettings
+                                ? 'flex items-center gap-1.5 shrink-0'
+                                : 'grid grid-cols-2 gap-1.5 w-full justify-items-center py-0.5'
+                            }
+                          >
+                            {PEN_COLORS.map((rawC, idx) => {
+                              const c = theme === 'dark' && idx === 0 ? '#F8FAFC' : rawC;
+                              const active = penColor === c;
+                              return (
+                                <button
+                                  key={c}
+                                  type="button"
+                                  onClick={() => setPenColor(c)}
+                                  style={{ backgroundColor: c }}
+                                  className={`w-6 h-6 rounded-full border transition-transform shrink-0 ${
+                                    active
+                                      ? 'ring-2 ring-[#155DFC] ring-offset-1 dark:ring-offset-slate-900 scale-105'
+                                      : 'border-slate-300 dark:border-slate-600 hover:scale-105'
+                                  }`}
+                                  title={`Ink color ${c}`}
+                                  aria-label={`Ink color ${c}`}
+                                />
+                              );
+                            })}
+                            <label
+                              className="w-6 h-6 rounded-full cursor-pointer border border-slate-300 dark:border-slate-600 overflow-hidden flex items-center justify-center bg-gradient-to-tr from-rose-500 via-amber-400 to-sky-500 hover:scale-105 transition-transform shrink-0"
+                              title="Custom ink color"
+                            >
+                              <input
+                                type="color"
+                                value={penColor}
+                                onChange={(e) => setPenColor(e.target.value)}
+                                className="opacity-0 w-full h-full cursor-pointer"
+                                aria-label="Custom ink color"
+                              />
+                            </label>
+                          </div>
+
+                          <div
+                            className={
+                              isHorizontalSettings
+                                ? 'w-[1px] h-7 bg-slate-200 dark:bg-slate-700 shrink-0'
+                                : 'w-11 h-[1px] bg-slate-200 dark:bg-slate-700'
+                            }
+                          />
+
+                          {/* Stroke Size */}
+                          <div
+                            className={
+                              isHorizontalSettings
+                                ? 'flex items-center gap-1 shrink-0'
+                                : 'flex flex-col gap-1 w-full'
+                            }
+                          >
+                            {PEN_SIZES.map((sz) => {
+                              const active = penSize === sz;
+                              return (
+                                <button
+                                  key={sz}
+                                  type="button"
+                                  onClick={() => setPenSize(sz)}
+                                  className={`h-7 ${
+                                    isHorizontalSettings ? 'px-2 gap-1.5' : 'w-full justify-between px-2'
+                                  } rounded-lg flex items-center text-[11px] font-mono-math transition-colors shrink-0 ${
+                                    active
+                                      ? 'bg-[#155DFC] text-white shadow-2xs'
+                                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                  }`}
+                                  title={`Stroke size ${sz}px`}
+                                >
+                                  <span className="w-4 flex items-center justify-center">
+                                    <span
+                                      className="rounded-full"
+                                      style={{
+                                        width: Math.min(14, Math.max(3, sz)),
+                                        height: Math.min(14, Math.max(3, sz)),
+                                        backgroundColor:
+                                          active || theme === 'dark' ? '#FFFFFF' : '#1E293B',
+                                      }}
+                                    />
+                                  </span>
+                                  <span>{sz}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          <div
+                            className={
+                              isHorizontalSettings
+                                ? 'w-[1px] h-7 bg-slate-200 dark:bg-slate-700 shrink-0'
+                                : 'w-11 h-[1px] bg-slate-200 dark:bg-slate-700'
+                            }
+                          />
+
+                          {/* Quick Switch to Eraser */}
                           <button
-                            key={opt.kind}
                             type="button"
                             onClick={() => {
-                              setShapeKind(opt.kind);
-                              setToolMode('shape');
-                              setShowShapeMenu(false);
+                              closeAllToolMenus();
+                              setSelectedStrokeIds([]);
+                              setToolMode('eraser');
                             }}
-                            className={`w-full text-left px-3 py-2 rounded-xl text-sm font-medium ${
-                              shapeKind === opt.kind && toolMode === 'shape'
-                                ? 'bg-blue-700 text-white'
-                                : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
-                            }`}
+                            className={`${
+                              isHorizontalSettings ? 'px-2.5 py-1.5 shrink-0' : 'w-full py-1.5'
+                            } rounded-xl text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center gap-1 transition-colors`}
+                            title="Switch to Eraser"
                           >
-                            {opt.label}
+                            <Eraser className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                            <span>Erase</span>
                           </button>
-                        ))}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+                        </>
+                      ) : (
+                        <>
+                          {/* Eraser Sizes */}
+                          <div
+                            className={
+                              isHorizontalSettings
+                                ? 'flex items-center gap-1.5 shrink-0'
+                                : 'flex flex-col items-center gap-1.5 w-full py-0.5'
+                            }
+                          >
+                            {ERASER_SIZES.map((sz, idx) => {
+                              const dia = 8 + idx * 4.5;
+                              const active = eraserSize === sz;
+                              return (
+                                <button
+                                  key={sz}
+                                  type="button"
+                                  onClick={() => setEraserSize(sz)}
+                                  className={`${
+                                    isHorizontalSettings ? 'w-9 h-9' : 'w-10 h-10'
+                                  } rounded-full flex items-center justify-center border transition-colors shrink-0 ${
+                                    active
+                                      ? 'bg-[#155DFC] border-[#155DFC] shadow-sm'
+                                      : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                                  }`}
+                                  title={`Eraser diameter ${sz}px (drag to erase or draw a circle to erase inside)`}
+                                  aria-label={`Eraser size ${idx + 1}`}
+                                >
+                                  <span
+                                    className="rounded-full border-2"
+                                    style={{
+                                      width: dia,
+                                      height: dia,
+                                      borderColor: active || theme === 'dark' ? '#FFFFFF' : '#334155',
+                                      backgroundColor: active
+                                        ? 'rgba(255,255,255,0.28)'
+                                        : 'rgba(51,65,85,0.08)',
+                                    }}
+                                  />
+                                </button>
+                              );
+                            })}
+                          </div>
 
-            <ToolButton
-              active={toolMode === 'text'}
-              onClick={() => {
-                setSelectedStrokeIds([]);
-                setToolMode('text');
-                closeAllToolMenus();
-              }}
-              label="Text"
-              tooltip="Text & Formula Box (Click text to edit)"
-              icon={Type}
-            />
-            <ToolButton
-              active={toolMode === 'laser'}
-              onClick={() => {
-                setSelectedStrokeIds([]);
-                setToolMode('laser');
-                closeAllToolMenus();
-              }}
-              label="Laser"
-              tooltip="Laser Pointer"
-              icon={CircleDot}
-            />
-
-            <div className="w-10 h-[1px] bg-slate-200 dark:bg-slate-700 my-1" />
-
-            <ToolButton
-              active={false}
-              onClick={() => {
-                closeAllToolMenus();
-                setInsertModalTab('model3d');
-              }}
-              label="Insert"
-              tooltip="Insert 3D Model / Graph / Sorting Game / Media"
-              icon={Box}
-            />
-            <div
-              onPointerDown={handleInkOverButtonPointerDown}
-              className="w-full flex justify-center cursor-grab active:cursor-grabbing"
-            >
-              <ToolButton
-                active={inkOverMode !== 'closed'}
-                onClick={() => {
-                  if (inkOverDraggedRef.current) {
-                    inkOverDraggedRef.current = false;
-                    return;
-                  }
-                  closeAllToolMenus();
-                  setInkOverMode((m) => (m === 'closed' ? 'overlay' : 'closed'));
-                }}
-                label="InkOver"
-                tooltip="Click for InkOver, or drag to the left or right margin for an adjustable split window"
-                icon={Globe}
-              />
-            </div>
-
-            <button
-              type="button"
-              onClick={handleToggleDesmosMargin}
-              aria-pressed={
-                inkOverMode === 'docked' &&
-                inkOverDockSide === 'right' &&
-                inkOverActiveUrl.toLowerCase().includes('desmos.com')
-              }
-              title="Toggle Desmos Calculator in right margin and fit canvas horizontally"
-              aria-label="Desmos Shortcut"
-              className={`w-16 h-[40px] rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors ${
-                inkOverMode === 'docked' &&
-                inkOverDockSide === 'right' &&
-                inkOverActiveUrl.toLowerCase().includes('desmos.com')
-                  ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 ring-1 ring-emerald-500/60 shadow-2xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              <img
-                src="/assets/aistudio/image_7f0ca81e.png"
-                alt="Desmos"
-                className="w-5 h-5 rounded-md object-cover shadow-2xs"
-              />
-              <span className="text-[11px] font-semibold leading-none">Desmos</span>
-            </button>
-          </aside>
-        )}
-
-        {/* Canvas Viewport */}
-        <main
-          ref={mainRef}
-          className={`flex-1 relative min-w-0 min-h-0 ${
-            inkOverMode === 'docked' && inkOverDockSide === 'left' ? 'order-4' : 'order-2'
-          }`}
-        >
-          <WhiteboardCanvas
-            slide={currentSlide}
-            toolMode={toolMode}
-            penType={penType}
-            penColor={penColor}
-            penSize={penSize}
-            eraserSize={eraserSize}
-            shapeKind={shapeKind}
-            gestureSettings={gestureSettings}
-            readOnly={isReadOnlyLink}
-            onChangeSlide={handleSlideChange}
-            onPlotPointsFromTable={handlePlotPointsFromTable}
-            selectedElementId={selectedElementId}
-            onSelectElement={setSelectedElementId}
-            viewport={viewport}
-            onViewportChange={setViewport}
-            onStartCanvasInteraction={closeAllToolMenus}
-            selectedStrokeIds={selectedStrokeIds}
-            onSelectStrokes={setSelectedStrokeIds}
-            darkMode={theme === 'dark'}
-            onWebframeDragMove={handleWebframeDragMove}
-            onWebframeDropToMargin={handleWebframeDropToMargin}
-            onDockWebframeToSide={dockSavedWebframeToSide}
-          />
-
-          {/* Persistent Vertical Tool Settings Bar (Pen / Shape / Eraser) — Stays Open While Using Tool */}
-          {!isReadOnlyLink && (toolMode === 'pen' || toolMode === 'shape' || toolMode === 'eraser') && (
-            toolSettingsCollapsed ? (
-              <button
-                type="button"
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={() => setToolSettingsCollapsed(false)}
-                className="absolute top-2.5 left-2.5 z-20 px-2.5 py-2 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border border-slate-200 dark:border-slate-700 rounded-xl shadow-md flex flex-col items-center gap-1 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                title="Show Tool Settings"
-                aria-label="Show Tool Settings"
-              >
-                <SlidersHorizontal className="w-4 h-4 text-[#155DFC]" />
-                <span className="text-[10px] font-semibold leading-none">Settings</span>
-              </button>
-            ) : (
-              <div
-                onPointerDown={(e) => e.stopPropagation()}
-                className="absolute top-2.5 left-2.5 z-20 w-[72px] max-h-[calc(100%-20px)] overflow-y-auto bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border border-slate-200 dark:border-slate-700 rounded-2xl shadow-lg p-1.5 flex flex-col items-center gap-1.5 select-none"
-                aria-label="Tool Settings"
-              >
-                {/* Header + Collapse */}
-                <div className="w-full flex items-center justify-between px-1 pt-0.5">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    {toolMode === 'eraser' ? 'Eraser' : toolMode === 'shape' ? 'Shape' : 'Pen'}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setToolSettingsCollapsed(true)}
-                    className="w-5 h-5 rounded-md flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-                    title="Minimize Tool Settings"
-                    aria-label="Minimize Tool Settings"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-
-                {(toolMode === 'pen' || toolMode === 'shape') ? (
-                  <>
-                    {/* Pen Type (2x2 compact grid when Pen is active) */}
-                    {toolMode === 'pen' && (
-                      <>
-                        <div className="grid grid-cols-2 gap-1 w-full">
-                          {(
-                            [
-                              { id: 'ballpoint', label: 'Ballpoint', Icon: Pen },
-                              { id: 'calligraphy', label: 'Calligraphy', Icon: Feather },
-                              { id: 'highlighter', label: 'Highlighter', Icon: Highlighter },
-                              { id: 'chalk', label: 'Chalk / Pencil', Icon: Pencil },
-                            ] as const
-                          ).map(({ id, label, Icon }) => (
-                            <button
-                              key={id}
-                              type="button"
-                              onClick={() => {
-                                setPenType(id);
-                                setToolMode('pen');
-                              }}
-                              title={label}
-                              aria-label={label}
-                              className={`h-7 rounded-lg flex items-center justify-center transition-colors ${
-                                penType === id
-                                  ? 'bg-[#155DFC] text-white shadow-2xs'
-                                  : 'bg-slate-100/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-                              }`}
-                            >
-                              <Icon className="w-3.5 h-3.5" />
-                            </button>
-                          ))}
-                        </div>
-                        <div className="w-11 h-[1px] bg-slate-200 dark:bg-slate-700" />
-                      </>
-                    )}
-
-                    {/* Ink Color Swatches (2-column vertical grid + custom picker) */}
-                    <div className="grid grid-cols-2 gap-1.5 w-full justify-items-center py-0.5">
-                      {PEN_COLORS.map((rawC, idx) => {
-                        const c = theme === 'dark' && idx === 0 ? '#F8FAFC' : rawC;
-                        const active = penColor === c;
-                        return (
-                          <button
-                            key={c}
-                            type="button"
-                            onClick={() => setPenColor(c)}
-                            style={{ backgroundColor: c }}
-                            className={`w-6 h-6 rounded-full border transition-transform ${
-                              active
-                                ? 'ring-2 ring-[#155DFC] ring-offset-1 dark:ring-offset-slate-900 scale-105'
-                                : 'border-slate-300 dark:border-slate-600 hover:scale-105'
-                            }`}
-                            title={`Ink color ${c}`}
-                            aria-label={`Ink color ${c}`}
+                          <div
+                            className={
+                              isHorizontalSettings
+                                ? 'w-[1px] h-7 bg-slate-200 dark:bg-slate-700 shrink-0'
+                                : 'w-11 h-[1px] bg-slate-200 dark:bg-slate-700'
+                            }
                           />
-                        );
-                      })}
-                      <label
-                        className="w-6 h-6 rounded-full cursor-pointer border border-slate-300 dark:border-slate-600 overflow-hidden flex items-center justify-center bg-gradient-to-tr from-rose-500 via-amber-400 to-sky-500 hover:scale-105 transition-transform"
-                        title="Custom ink color"
-                      >
-                        <input
-                          type="color"
-                          value={penColor}
-                          onChange={(e) => setPenColor(e.target.value)}
-                          className="opacity-0 w-full h-full cursor-pointer"
-                          aria-label="Custom ink color"
-                        />
-                      </label>
-                    </div>
 
-                    <div className="w-11 h-[1px] bg-slate-200 dark:bg-slate-700" />
-
-                    {/* Stroke Size (Vertical Stack) */}
-                    <div className="flex flex-col gap-1 w-full">
-                      {PEN_SIZES.map((sz) => {
-                        const active = penSize === sz;
-                        return (
+                          {/* Clear All Ink */}
                           <button
-                            key={sz}
                             type="button"
-                            onClick={() => setPenSize(sz)}
-                            className={`h-7 w-full rounded-lg flex items-center justify-between px-2 text-[11px] font-mono-math transition-colors ${
-                              active
-                                ? 'bg-[#155DFC] text-white shadow-2xs'
-                                : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
-                            }`}
-                            title={`Stroke size ${sz}px`}
+                            onClick={() => {
+                              if (currentSlide.strokes.length === 0) {
+                                showToast('No ink on this slide to clear.');
+                                return;
+                              }
+                              handleSlideChange((prev) => ({ ...prev, strokes: [] }), true);
+                              showToast('Cleared all ink on slide (tap Undo to restore)');
+                            }}
+                            className={`${
+                              isHorizontalSettings ? 'px-2.5 py-1.5 shrink-0' : 'w-full py-1.5'
+                            } rounded-xl text-[11px] font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 flex items-center justify-center gap-1 transition-colors`}
+                            title="Clear All Ink on Slide"
                           >
-                            <span className="w-4 flex items-center justify-center">
-                              <span
-                                className="rounded-full"
-                                style={{
-                                  width: Math.min(14, Math.max(3, sz)),
-                                  height: Math.min(14, Math.max(3, sz)),
-                                  backgroundColor:
-                                    active || theme === 'dark' ? '#FFFFFF' : '#1E293B',
-                                }}
-                              />
-                            </span>
-                            <span>{sz}</span>
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Clear</span>
                           </button>
-                        );
-                      })}
-                    </div>
 
-                    <div className="w-11 h-[1px] bg-slate-200 dark:bg-slate-700" />
-
-                    {/* Quick Switch to Eraser */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        closeAllToolMenus();
-                        setSelectedStrokeIds([]);
-                        setToolMode('eraser');
-                      }}
-                      className="w-full py-1.5 rounded-xl text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center gap-1 transition-colors"
-                      title="Switch to Eraser"
-                    >
-                      <Eraser className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-                      <span>Erase</span>
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    {/* Eraser Sizes (Vertical Stack of Visual Circles) */}
-                    <div className="flex flex-col items-center gap-1.5 w-full py-0.5">
-                      {ERASER_SIZES.map((sz, idx) => {
-                        const dia = 8 + idx * 4.5;
-                        const active = eraserSize === sz;
-                        return (
+                          {/* Quick Switch back to Pen */}
                           <button
-                            key={sz}
                             type="button"
-                            onClick={() => setEraserSize(sz)}
-                            className={`w-10 h-10 rounded-full flex items-center justify-center border transition-colors ${
-                              active
-                                ? 'bg-[#155DFC] border-[#155DFC] shadow-sm'
-                                : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
-                            }`}
-                            title={`Eraser diameter ${sz}px (drag to erase or draw a circle to erase inside)`}
-                            aria-label={`Eraser size ${idx + 1}`}
+                            onClick={() => {
+                              closeAllToolMenus();
+                              setToolMode('pen');
+                            }}
+                            className={`${
+                              isHorizontalSettings ? 'px-2.5 py-1.5 shrink-0' : 'w-full py-1.5'
+                            } rounded-xl text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center gap-1 transition-colors`}
+                            title="Switch back to Pen"
                           >
-                            <span
-                              className="rounded-full border-2"
-                              style={{
-                                width: dia,
-                                height: dia,
-                                borderColor: active || theme === 'dark' ? '#FFFFFF' : '#334155',
-                                backgroundColor: active
-                                  ? 'rgba(255,255,255,0.28)'
-                                  : 'rgba(51,65,85,0.08)',
-                              }}
-                            />
+                            <Pen className="w-3.5 h-3.5 text-[#155DFC] dark:text-blue-400" />
+                            <span>Pen</span>
                           </button>
-                        );
-                      })}
+                        </>
+                      )}
                     </div>
-
-                    <div className="w-11 h-[1px] bg-slate-200 dark:bg-slate-700" />
-
-                    {/* Clear All Ink */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (currentSlide.strokes.length === 0) {
-                          showToast('No ink on this slide to clear.');
-                          return;
-                        }
-                        handleSlideChange((prev) => ({ ...prev, strokes: [] }), true);
-                        showToast('Cleared all ink on slide (tap Undo to restore)');
-                      }}
-                      className="w-full py-1.5 rounded-xl text-[11px] font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 flex items-center justify-center gap-1 transition-colors"
-                      title="Clear All Ink on Slide"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>Clear</span>
-                    </button>
-
-                    {/* Quick Switch back to Pen */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        closeAllToolMenus();
-                        setToolMode('pen');
-                      }}
-                      className="w-full py-1.5 rounded-xl text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center gap-1 transition-colors"
-                      title="Switch back to Pen"
-                    >
-                      <Pen className="w-3.5 h-3.5 text-[#155DFC] dark:text-blue-400" />
-                      <span>Pen</span>
-                    </button>
-                  </>
-                )}
-              </div>
-            )
-          )}
+                  );
+                })()}
 
           {/* Text Formatting Bar — Floating Overlay in both Edit & Present Modes */}
           {!isReadOnlyLink && selectedElement && selectedElement.kind === 'text' && (
@@ -3021,6 +3815,67 @@ export default function App() {
               )}
             </div>
           )}
+          {/* Floating Draggable & Resizable Middle Toolbar */}
+          {!isReadOnlyLink && toolbarConfig.location === 'middle' && (
+            <div
+              ref={floatingToolbarRef}
+              onPointerDown={(e) => e.stopPropagation()}
+              style={{
+                transform: `translate(calc(-50% + ${middleToolbarOffset.x}px), ${middleToolbarOffset.y}px)`,
+                width: toolbarConfig.floatingWidthPx
+                  ? `${toolbarConfig.floatingWidthPx}px`
+                  : undefined,
+                maxWidth: 'calc(100% - 24px)',
+              }}
+              className={`absolute bottom-14 left-1/2 z-30 ${surfaceClasses} border rounded-2xl shadow-2xl px-1.5 py-1.5 flex items-center gap-1`}
+            >
+              {/* Left edge resize handle */}
+              <div
+                onPointerDown={(e) => handleFloatingToolbarResize(e, 'left')}
+                onDoubleClick={() => {
+                  setToolbarConfig((prev) => ({ ...prev, floatingWidthPx: null }));
+                  setMiddleToolbarOffset((prev) => ({ ...prev, x: 0 }));
+                }}
+                className="w-2 self-stretch flex items-center justify-center cursor-ew-resize touch-none shrink-0 group"
+                title="Drag edge to shorten or lengthen floating toolbar (double-click to auto-fit)"
+              >
+                <div className="w-0.5 h-5 rounded-full bg-slate-300 dark:bg-slate-600 group-hover:bg-[#155DFC] transition-colors" />
+              </div>
+
+              <div
+                onPointerDown={handleMiddleToolbarDrag}
+                onDoubleClick={() => setMiddleToolbarOffset({ x: 0, y: 0 })}
+                className="px-0.5 py-2 cursor-grab active:cursor-grabbing text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 touch-none shrink-0"
+                title="Drag to move toolbar (double-click to re-center)"
+              >
+                <GripVertical className="w-4 h-4" />
+              </div>
+
+              <div className="flex-1 flex flex-wrap items-center justify-center gap-1 min-w-0">
+                {toolbarConfig.tools.map((id) => renderToolbarButton(id))}
+              </div>
+
+              <div
+                className={`h-6 w-[1px] mx-0.5 shrink-0 ${
+                  isDarkToolbar ? 'bg-slate-700' : 'bg-slate-200 dark:bg-slate-700'
+                }`}
+              />
+              {customizeButton}
+
+              {/* Right edge resize handle */}
+              <div
+                onPointerDown={(e) => handleFloatingToolbarResize(e, 'right')}
+                onDoubleClick={() => {
+                  setToolbarConfig((prev) => ({ ...prev, floatingWidthPx: null }));
+                  setMiddleToolbarOffset((prev) => ({ ...prev, x: 0 }));
+                }}
+                className="w-2 self-stretch flex items-center justify-center cursor-ew-resize touch-none shrink-0 group"
+                title="Drag edge to shorten or lengthen floating toolbar (double-click to auto-fit)"
+              >
+                <div className="w-0.5 h-5 rounded-full bg-slate-300 dark:bg-slate-600 group-hover:bg-[#155DFC] transition-colors" />
+              </div>
+            </div>
+          )}
         </main>
 
         {/* Left or Right Margin Drop Zone Preview while dragging InkOver */}
@@ -3028,8 +3883,8 @@ export default function App() {
           <div
             style={
               inkOverMarginPreview === 'left'
-                ? { left: isReadOnlyLink ? 0 : 82, width: `${inkOverSplitPct}%` }
-                : { right: 0, width: `${inkOverSplitPct}%` }
+                ? { left: leftToolbarPx, width: `${inkOverSplitPct}%` }
+                : { right: rightToolbarPx, width: `${inkOverSplitPct}%` }
             }
             className="pointer-events-none absolute top-0 bottom-0 z-50 border-2 border-dashed border-[#155DFC] bg-[#155DFC]/12 backdrop-blur-[1px] flex items-center justify-center p-4"
           >
@@ -3149,7 +4004,14 @@ export default function App() {
             </div>
           </>
         )}
-      </div>
+
+              {!isReadOnlyLink && toolbarConfig.location === 'right' && renderSideAside('right')}
+            </div>
+
+            {!isReadOnlyLink && toolbarConfig.location === 'bottom' && renderHorizontalBar('bottom')}
+          </div>
+        );
+      })()}
 
       {/* Floating Drag Ghost when dragging InkOver button from left toolbar */}
       {inkOverButtonDrag && (
@@ -3167,6 +4029,355 @@ export default function App() {
               : 'Drag to Left or Right Margin'}
           </span>
         </div>
+      )}
+
+      {/* Expandable Bottom Slide Organizer (Boxed Slide Previews, Rename, Reorder, Copy, Paste) */}
+      {!presentMode && bottomTrayExpanded && (
+        <section
+          style={{ height: bottomTrayHeight }}
+          className="bg-slate-50 dark:bg-[#0B1220] border-t border-slate-200 dark:border-slate-800 flex flex-col shrink-0 z-20 select-none"
+          aria-label="Expanded Slide Organizer"
+        >
+          {/* Top Vertical Resize Handle */}
+          <div
+            onPointerDown={handleBottomTrayResize}
+            className="h-2.5 w-full cursor-ns-resize flex items-center justify-center hover:bg-blue-500/10 transition-colors shrink-0 group touch-none"
+            title="Drag up or down to resize slide organizer"
+          >
+            <div className="w-12 h-1 rounded-full bg-slate-300 dark:bg-slate-700 group-hover:bg-[#155DFC] transition-colors" />
+          </div>
+
+          {/* Organizer Header Bar */}
+          <div className="px-4 pb-2 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 dark:border-slate-800 shrink-0">
+            <div className="flex items-center gap-2.5">
+              <LayoutGrid className="w-4 h-4 text-[#155DFC]" />
+              <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                Slide Organizer
+              </span>
+              <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                · {deck.slides.length} slide{deck.slides.length === 1 ? '' : 's'} · Double-click title to rename
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {!isReadOnlyLink && (
+                <>
+                  <button
+                    type="button"
+                    onClick={addSlide}
+                    className="h-7 px-2.5 rounded-lg bg-[#155DFC] hover:bg-[#0F4CE0] text-white text-xs font-semibold inline-flex items-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    New Slide
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => duplicateSlideAt(currentSlideIdx)}
+                    className="h-7 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1"
+                    title="Duplicate active slide"
+                  >
+                    <CopyPlus className="w-3.5 h-3.5" />
+                    Duplicate
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => copySlideToClipboard(currentSlide)}
+                    className="h-7 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1"
+                    title="Copy active slide"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    Copy
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!copiedSlide}
+                    onClick={() => pasteSlideAfter(currentSlideIdx)}
+                    className="h-7 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40 text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1"
+                    title={
+                      copiedSlide
+                        ? `Paste "${copiedSlide.title}" after current slide`
+                        : 'Copy a slide first to paste'
+                    }
+                  >
+                    <ClipboardPaste className="w-3.5 h-3.5" />
+                    Paste
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deck.slides.length <= 1}
+                    onClick={() => deleteSlideAt(currentSlideIdx)}
+                    className="h-7 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-red-50 dark:hover:bg-red-950/60 hover:text-red-600 dark:hover:text-red-400 disabled:opacity-35 text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1"
+                    title="Delete active slide"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Delete
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => setBottomTrayExpanded(false)}
+                className="h-7 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 inline-flex items-center gap-1"
+                title="Collapse Slide Organizer"
+              >
+                <ChevronDown className="w-3.5 h-3.5" />
+                <span>Hide</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Boxed Slide Previews Grid */}
+          <div className="flex-1 overflow-y-auto px-4 py-3">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
+              {deck.slides.map((s, idx) => {
+                const isActive = idx === currentSlideIdx;
+                const isEditing = editingSlideId === s.id;
+                const isDraggingThis = dragSlideIdx === idx;
+                const isDropHere =
+                  dropTargetIdx === idx && dragSlideIdx !== null && dragSlideIdx !== idx;
+                const canReorder = !isReadOnlyLink && deck.slides.length > 1;
+
+                return (
+                  <div
+                    key={s.id}
+                    ref={(el) => {
+                      if (el) organizerCardRefs.current.set(s.id, el);
+                      else organizerCardRefs.current.delete(s.id);
+                    }}
+                    onPointerDown={(e) => {
+                      if (!canReorder || isEditing || (e.pointerType === 'mouse' && e.button !== 0)) {
+                        return;
+                      }
+                      const startX = e.clientX;
+                      const startY = e.clientY;
+                      slideDragRef.current = {
+                        fromIdx: idx,
+                        startX,
+                        startY,
+                        dragging: false,
+                        targetIdx: idx,
+                      };
+
+                      const handleWindowMove = (ev: PointerEvent) => {
+                        const drag = slideDragRef.current;
+                        if (!drag) return;
+                        if (!drag.dragging) {
+                          if (Math.hypot(ev.clientX - drag.startX, ev.clientY - drag.startY) < 7) {
+                            return;
+                          }
+                          drag.dragging = true;
+                          setDragSlideIdx(drag.fromIdx);
+                        }
+                        let bestIdx = drag.fromIdx;
+                        let bestDist = Infinity;
+                        deck.slides.forEach((slideItem, candidateIdx) => {
+                          const node = organizerCardRefs.current.get(slideItem.id);
+                          if (!node) return;
+                          const rect = node.getBoundingClientRect();
+                          const midX = rect.left + rect.width / 2;
+                          const midY = rect.top + rect.height / 2;
+                          const dist = Math.hypot(ev.clientX - midX, ev.clientY - midY);
+                          if (dist < bestDist) {
+                            bestDist = dist;
+                            bestIdx = candidateIdx;
+                          }
+                        });
+                        drag.targetIdx = bestIdx;
+                        setDropTargetIdx(bestIdx);
+                      };
+
+                      const handleWindowUp = () => {
+                        window.removeEventListener('pointermove', handleWindowMove);
+                        window.removeEventListener('pointerup', handleWindowUp);
+                        window.removeEventListener('pointercancel', handleWindowUp);
+                        const drag = slideDragRef.current;
+                        slideDragRef.current = null;
+                        setDragSlideIdx(null);
+                        setDropTargetIdx(null);
+                        if (drag?.dragging) {
+                          justDraggedSlideRef.current = true;
+                          window.setTimeout(() => {
+                            justDraggedSlideRef.current = false;
+                          }, 50);
+                          if (drag.targetIdx !== drag.fromIdx) {
+                            reorderSlide(drag.fromIdx, drag.targetIdx);
+                          }
+                        }
+                      };
+
+                      window.addEventListener('pointermove', handleWindowMove);
+                      window.addEventListener('pointerup', handleWindowUp);
+                      window.addEventListener('pointercancel', handleWindowUp);
+                    }}
+                    onClick={() => {
+                      if (justDraggedSlideRef.current || isEditing) return;
+                      setCurrentSlideIdx(idx);
+                      setSelectedElementId(null);
+                    }}
+                    className={`group rounded-xl border bg-white dark:bg-slate-900 overflow-hidden transition-all flex flex-col ${
+                      canReorder && !isEditing ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+                    } ${
+                      isActive
+                        ? 'border-[#155DFC] ring-2 ring-[#155DFC]/45 shadow-md'
+                        : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600 shadow-xs'
+                    } ${isDraggingThis ? 'opacity-45 scale-95' : ''} ${
+                      isDropHere ? 'ring-2 ring-amber-400 border-amber-400' : ''
+                    }`}
+                  >
+                    {/* Live Boxed 16:9 Slide Thumbnail */}
+                    <div className="relative aspect-video w-full bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-800 overflow-hidden">
+                      <SlidePreviewCanvas slide={s} theme={theme} />
+                      <span
+                        className={`absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md text-[10px] font-mono-math font-bold tabular-nums ${
+                          isActive
+                            ? 'bg-[#155DFC] text-white shadow-xs'
+                            : 'bg-slate-900/75 text-white'
+                        }`}
+                      >
+                        {idx + 1}
+                      </span>
+                    </div>
+
+                    {/* Title + Quick Actions */}
+                    <div className="p-2 flex flex-col gap-1.5">
+                      {isEditing ? (
+                        <div
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => e.stopPropagation()}
+                          className="flex items-center gap-1"
+                        >
+                          <input
+                            autoFocus
+                            value={editingSlideTitle}
+                            onChange={(e) => setEditingSlideTitle(e.target.value)}
+                            onFocus={(e) => e.currentTarget.select()}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                commitSlideRename();
+                              } else if (e.key === 'Escape') {
+                                e.preventDefault();
+                                cancelSlideRename();
+                              }
+                            }}
+                            onBlur={commitSlideRename}
+                            className="flex-1 min-w-0 px-1.5 py-0.5 text-xs font-medium rounded-md border border-[#155DFC] bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none"
+                            aria-label={`Rename slide ${idx + 1}`}
+                          />
+                          <button
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={commitSlideRename}
+                            className="p-1 rounded-md bg-[#155DFC] text-white"
+                            title="Save slide name"
+                          >
+                            <Check className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ) : (
+                        <div
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            startSlideRename(s);
+                          }}
+                          className="flex items-center justify-between gap-1 min-w-0"
+                        >
+                          <span
+                            className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate"
+                            title={`${s.title} (Double-click to rename)`}
+                          >
+                            {s.title}
+                          </span>
+                          {!isReadOnlyLink && (
+                            <button
+                              type="button"
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                startSlideRename(s);
+                              }}
+                              className="p-1 rounded text-slate-400 hover:text-[#155DFC] hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                              title="Rename slide"
+                              aria-label={`Rename ${s.title}`}
+                            >
+                              <Pencil className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {!isReadOnlyLink && (
+                        <div
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => e.stopPropagation()}
+                          className="flex items-center justify-between gap-0.5 pt-1 border-t border-slate-100 dark:border-slate-800 text-slate-500 dark:text-slate-400"
+                        >
+                          <div className="flex items-center gap-0.5">
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => reorderSlide(idx, idx - 1)}
+                              className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-25"
+                              title="Move slide left"
+                            >
+                              <ChevronLeft className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx >= deck.slides.length - 1}
+                              onClick={() => reorderSlide(idx, idx + 1)}
+                              className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-25"
+                              title="Move slide right"
+                            >
+                              <ChevronRight className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                          <div className="flex items-center gap-0.5">
+                            <button
+                              type="button"
+                              onClick={() => copySlideToClipboard(s)}
+                              className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-800 dark:hover:text-slate-100"
+                              title="Copy slide"
+                            >
+                              <Copy className="w-3.5 h-3.5" />
+                            </button>
+                            {copiedSlide && (
+                              <button
+                                type="button"
+                                onClick={() => pasteSlideAfter(idx)}
+                                className="p-1 rounded hover:bg-blue-50 dark:hover:bg-blue-950/60 hover:text-[#155DFC]"
+                                title={`Paste "${copiedSlide.title}" after this slide`}
+                              >
+                                <ClipboardPaste className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => duplicateSlideAt(idx)}
+                              className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-800 dark:hover:text-slate-100"
+                              title="Duplicate slide"
+                            >
+                              <CopyPlus className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={deck.slides.length <= 1}
+                              onClick={() => deleteSlideAt(idx)}
+                              className="p-1 rounded hover:bg-red-50 dark:hover:bg-red-950/60 hover:text-red-600 disabled:opacity-25"
+                              title="Delete slide"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </section>
       )}
 
       {/* Compact Bottom Slide Strip (Edit Mode, 48px) */}
@@ -3204,15 +4415,69 @@ export default function App() {
               </button>
             </div>
 
+            {/* Expand / Collapse Slide Organizer Button */}
+            <button
+              type="button"
+              onClick={() => setBottomTrayExpanded((v) => !v)}
+              className={`h-8 px-2 rounded-lg border text-xs font-medium inline-flex items-center gap-1 shrink-0 transition-colors ${
+                bottomTrayExpanded
+                  ? 'bg-[#155DFC] border-[#155DFC] text-white'
+                  : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700'
+              }`}
+              title={
+                bottomTrayExpanded
+                  ? 'Collapse Slide Organizer'
+                  : 'Expand Slide Organizer (previews, rename, copy/paste, reorder)'
+              }
+            >
+              {bottomTrayExpanded ? (
+                <ChevronDown className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronUp className="w-3.5 h-3.5" />
+              )}
+              <Layers className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Slides</span>
+            </button>
+
             <div className="flex items-center gap-2 overflow-x-auto py-1">
-              <span className="text-sm font-medium text-slate-500 inline-flex items-center gap-1.5 shrink-0 mr-1">
-                <Layers className="w-4.5 h-4.5" />
-                Slides
-              </span>
               {deck.slides.map((s, idx) => {
                 const isDraggingThis = dragSlideIdx === idx;
                 const isDropHere = dropTargetIdx === idx && dragSlideIdx !== null && dragSlideIdx !== idx;
                 const canReorder = !isReadOnlyLink && deck.slides.length > 1;
+                const isEditingThisChip = editingSlideId === s.id && !bottomTrayExpanded;
+
+                if (isEditingThisChip) {
+                  return (
+                    <div
+                      key={s.id}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      className="px-1.5 py-0.5 rounded-lg bg-white dark:bg-slate-800 border border-[#155DFC] inline-flex items-center gap-1 shrink-0"
+                    >
+                      <span className="text-xs font-mono-math text-slate-500 dark:text-slate-400">
+                        {idx + 1}.
+                      </span>
+                      <input
+                        autoFocus
+                        value={editingSlideTitle}
+                        onChange={(e) => setEditingSlideTitle(e.target.value)}
+                        onFocus={(e) => e.currentTarget.select()}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            commitSlideRename();
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault();
+                            cancelSlideRename();
+                          }
+                        }}
+                        onBlur={commitSlideRename}
+                        className="w-28 text-xs font-medium bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none"
+                        aria-label={`Rename slide ${idx + 1}`}
+                      />
+                    </div>
+                  );
+                }
+
                 return (
                   <button
                     key={s.id}
@@ -3288,7 +4553,17 @@ export default function App() {
                       setCurrentSlideIdx(idx);
                       setSelectedElementId(null);
                     }}
-                    title={canReorder ? 'Click to switch slide · Drag to reorder' : s.title}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      startSlideRename(s);
+                    }}
+                    title={
+                      isReadOnlyLink
+                        ? s.title
+                        : canReorder
+                          ? 'Click to switch · Double-click to rename · Drag to reorder'
+                          : 'Double-click to rename slide'
+                    }
                     className={`px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 inline-flex items-center gap-1 transition-all select-none ${
                       canReorder ? 'cursor-grab active:cursor-grabbing touch-none' : ''
                     } ${
@@ -3312,6 +4587,22 @@ export default function App() {
                     )}
                     <span className="font-mono-math">{idx + 1}.</span>
                     <span>{s.title}</span>
+                    {!isReadOnlyLink && idx === currentSlideIdx && (
+                      <span
+                        role="button"
+                        tabIndex={-1}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          startSlideRename(s);
+                        }}
+                        className="ml-0.5 p-0.5 rounded hover:bg-white/20 text-blue-100 hover:text-white"
+                        title="Rename slide"
+                        aria-label={`Rename ${s.title}`}
+                      >
+                        <Pencil className="w-2.5 h-2.5" />
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -3590,6 +4881,24 @@ export default function App() {
         />
       )}
 
+      {/* Toolbar Customizer Modal */}
+      {showToolbarCustomizer && (
+        <ToolbarCustomizerModal
+          config={toolbarConfig}
+          onChange={(next) => {
+            if (next.location !== toolbarConfig.location) {
+              setMiddleToolbarOffset({ x: 0, y: 0 });
+            }
+            setToolbarConfig(next);
+          }}
+          onReset={() => {
+            setToolbarConfig(DEFAULT_TOOLBAR_CONFIG);
+            setMiddleToolbarOffset({ x: 0, y: 0 });
+          }}
+          onClose={() => setShowToolbarCustomizer(false)}
+        />
+      )}
+
       {/* Quiet Toast Feedback */}
       {toastMsg && (
         <div className="fixed bottom-24 right-4 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-2.5 rounded-xl shadow-lg border border-slate-700">
@@ -3793,27 +5102,72 @@ function ToolButton({
   label,
   tooltip,
   icon: Icon,
+  size = 'medium',
+  showLabel = true,
+  horizontal = false,
+  isDarkSurface = false,
+  activeVariant = 'blue',
+  disabled = false,
 }: {
   active: boolean;
   onClick: () => void;
   label: string;
   tooltip?: string;
   icon: React.ComponentType<{ className?: string }>;
+  size?: ToolbarSize;
+  showLabel?: boolean;
+  horizontal?: boolean;
+  isDarkSurface?: boolean;
+  activeVariant?: 'blue' | 'emerald';
+  disabled?: boolean;
 }) {
+  const sizeClass =
+    size === 'compact'
+      ? showLabel
+        ? horizontal
+          ? 'min-w-[46px] px-2 h-[36px] gap-0.5'
+          : 'w-13 h-[34px] gap-0.5'
+        : 'w-9 h-9'
+      : size === 'large'
+        ? showLabel
+          ? horizontal
+            ? 'min-w-[68px] px-3 h-[54px] gap-1'
+            : 'w-[84px] h-[52px] gap-1'
+          : 'w-14 h-14'
+        : showLabel
+          ? horizontal
+            ? 'min-w-[54px] px-2.5 h-[42px] gap-0.5'
+            : 'w-16 h-[40px] gap-0.5'
+          : 'w-11 h-11';
+
+  const iconClass =
+    size === 'compact' ? 'w-4 h-4' : size === 'large' ? 'w-6 h-6' : 'w-5 h-5';
+  const labelClass =
+    size === 'compact'
+      ? 'text-[10px] font-semibold leading-none'
+      : size === 'large'
+        ? 'text-xs font-semibold leading-none'
+        : 'text-[11px] font-semibold leading-none';
+
+  const colorClass = active
+    ? activeVariant === 'emerald'
+      ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 ring-1 ring-emerald-500/60 shadow-2xs'
+      : 'bg-[#155DFC] text-white shadow-sm'
+    : isDarkSurface
+      ? 'text-slate-300 hover:bg-slate-800 hover:text-white'
+      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white';
+
   return (
     <button
       type="button"
+      disabled={disabled}
       onClick={onClick}
       title={tooltip || label}
       aria-label={tooltip || label}
-      className={`w-16 h-[40px] rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors ${
-        active
-          ? 'bg-[#155DFC] text-white shadow-sm'
-          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
-      }`}
+      className={`${sizeClass} rounded-xl flex flex-col items-center justify-center transition-colors disabled:opacity-30 disabled:pointer-events-none shrink-0 ${colorClass}`}
     >
-      <Icon className="w-5 h-5" />
-      <span className="text-[11px] font-semibold leading-none">{label}</span>
+      <Icon className={iconClass} />
+      {showLabel && <span className={labelClass}>{label}</span>}
     </button>
   );
 }

@@ -132,3 +132,39 @@ export function InkOverLockup({
     </span>
   );
 }
+
+export function DesmosIcon({ className = 'w-5 h-5' }: { className?: string }) {
+  const clipId = `desmos-clip-${useId().replace(/:/g, '')}`;
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 100 100"
+      className={className}
+      aria-hidden="true"
+    >
+      <defs>
+        <clipPath id={clipId}>
+          <rect x="2" y="2" width="96" height="96" rx="20" />
+        </clipPath>
+      </defs>
+      <rect x="2" y="2" width="96" height="96" rx="20" fill="#117A3C" />
+      <g clipPath={`url(#${clipId})`} fill="none" strokeLinecap="round" strokeLinejoin="round">
+        {/* White parabola */}
+        <path d="M 8 -6 Q 50 156 92 -6" stroke="#FFFFFF" strokeWidth="10.5" />
+        {/* Green cutout halo behind sine wave at crossings */}
+        <path
+          d="M -4 52 Q 16 88 37 56 Q 58 24 76 58 Q 92 84 106 50"
+          stroke="#117A3C"
+          strokeWidth="16"
+        />
+        {/* Crisp white sine wave */}
+        <path
+          d="M -4 52 Q 16 88 37 56 Q 58 24 76 58 Q 92 84 106 50"
+          stroke="#FFFFFF"
+          strokeWidth="9.5"
+        />
+      </g>
+    </svg>
+  );
+}
+

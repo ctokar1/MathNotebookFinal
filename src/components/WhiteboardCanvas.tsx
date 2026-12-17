@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Check,
+  ClipboardPaste,
+  Copy,
+  CopyPlus,
   Eraser,
   GripHorizontal,
   Lock,
@@ -39,6 +42,11 @@ import {
   recognizeGeometricShape,
   splitStrokeByEraser,
 } from '../lib/mathUtils';
+import {
+  drawSingleStroke,
+  renderStrokesSeamless,
+  type RenderableStrokeItem,
+} from '../lib/strokeRenderer';
 import { MathRenderer, RichMathText } from './MathRenderer';
 import { GraphWidget } from './GraphWidget';
 import { DataTableWidget } from './DataTableWidget';
@@ -118,6 +126,9 @@ interface ElementMoveDrag {
   currentDy: number;
   moved: boolean;
   velSamples: VelocitySample[];
+  openTextEditOnTap?: boolean;
+  startClientX?: number;
+  startClientY?: number;
 }
 
 interface ElementHandleDrag {
@@ -308,6 +319,125 @@ function adaptColorForBoard(color: string, isDarkBoard: boolean): string {
   return color;
 }
 
+interface CopiedElementEntry {
+  element: BoardElement;
+  sourceSlideId: string;
+  pasteCount: number;
+}
+
+let sharedCopiedElement: CopiedElementEntry | null = null;
+
+function getElementKindLabel(el: BoardElement): string {
+  switch (el.kind) {
+    case 'text':
+      return 'Text';
+    case 'shape':
+      return 'Shape';
+    case 'image':
+      return 'Image';
+    case 'equation':
+      return 'Equation';
+    case 'graph':
+      return 'Graph';
+    case 'table':
+      return 'Table';
+    case 'model3d':
+      return '3D Model';
+    case 'sorting':
+      return 'Activity';
+    case 'reveal':
+      return 'Reveal Card';
+    case 'video':
+      return 'Video';
+    case 'audio':
+      return 'Audio';
+    case 'webframe':
+      return 'Web Frame';
+  }
+}
+
+function cloneBoardElement(
+  source: BoardElement,
+  options: {
+    offsetSteps?: number;
+    targetCenter?: { x: number; y: number };
+    pageHeight: number;
+  },
+): BoardElement {
+  const cloned = JSON.parse(JSON.stringify(source)) as BoardElement;
+  cloned.id = createId(cloned.kind.slice(0, 3));
+  cloned.locked = false;
+
+  if (cloned.kind === 'sorting') {
+    cloned.items = cloned.items.map((item) => ({ ...item, id: createId('itm') }));
+  } else if (cloned.kind === 'graph') {
+    cloned.functions = cloned.functions.map((fn) => ({ ...fn, id: createId('fn') }));
+  }
+
+  const isLine = cloned.kind === 'shape' && isLineShapeKind(cloned.shapeKind);
+  const { offsetSteps = 1, targetCenter, pageHeight } = options;
+
+  if (isLine) {
+    const boxW = Math.abs(cloned.w);
+    const boxH = Math.abs(cloned.h);
+    const minOffX = cloned.w < 0 ? boxW : 0;
+    const maxOffX = PAGE_WIDTH - (cloned.w > 0 ? boxW : 0);
+    const minOffY = cloned.h < 0 ? boxH : 0;
+    const maxOffY = pageHeight - (cloned.h > 0 ? boxH : 0);
+
+    if (targetCenter) {
+      const targetX = targetCenter.x - cloned.w / 2;
+      const targetY = targetCenter.y - cloned.h / 2;
+      cloned.x = Math.round(Math.max(minOffX, Math.min(maxOffX, targetX)));
+      cloned.y = Math.round(Math.max(minOffY, Math.min(maxOffY, targetY)));
+    } else {
+      const step = 28 * offsetSteps;
+      cloned.x = Math.round(Math.max(minOffX, Math.min(maxOffX, cloned.x + step)));
+      cloned.y = Math.round(Math.max(minOffY, Math.min(maxOffY, cloned.y + step)));
+    }
+    return cloned;
+  }
+
+  const w = Math.max(24, Math.abs(cloned.w));
+  const h = Math.max(24, Math.abs(cloned.h));
+  const maxX = Math.max(0, PAGE_WIDTH - w);
+  const maxY = Math.max(0, pageHeight - h);
+
+  if (targetCenter) {
+    cloned.x = Math.round(Math.max(0, Math.min(maxX, targetCenter.x - w / 2)));
+    cloned.y = Math.round(Math.max(0, Math.min(maxY, targetCenter.y - h / 2)));
+  } else {
+    const step = 28 * offsetSteps;
+    cloned.x = Math.round(Math.max(0, Math.min(maxX, cloned.x + step)));
+    cloned.y = Math.round(Math.max(0, Math.min(maxY, cloned.y + step)));
+  }
+  return cloned;
+}
+
+function isPointOnElement(
+  el: BoardElement,
+  worldPt: { x: number; y: number },
+  scale: number,
+): boolean {
+  if (el.kind === 'shape' && isLineShapeKind(el.shapeKind)) {
+    const hitRadius = Math.max(14, (el.strokeWidth || 2) / 2 + 10) / Math.max(0.5, scale);
+    return (
+      distanceToSegmentSq(worldPt.x, worldPt.y, el.x, el.y, el.x + el.w, el.y + el.h) <=
+      hitRadius * hitRadius
+    );
+  }
+  const w = Math.abs(el.w);
+  const h = Math.abs(el.h);
+  const cx = el.x + w / 2;
+  const cy = el.y + h / 2;
+  const dx = worldPt.x - cx;
+  const dy = worldPt.y - cy;
+  const rad = -((el.rotation || 0) * Math.PI) / 180;
+  const lx = rad ? dx * Math.cos(rad) - dy * Math.sin(rad) : dx;
+  const ly = rad ? dx * Math.sin(rad) + dy * Math.cos(rad) : dy;
+  return Math.abs(lx) <= w / 2 && Math.abs(ly) <= h / 2;
+}
+
 export function WhiteboardCanvas({
   slide,
   toolMode,
@@ -349,8 +479,10 @@ export function WhiteboardCanvas({
   const containerRef = useRef<HTMLDivElement>(null);
   const bgCanvasRef = useRef<HTMLCanvasElement>(null);
   const inkCanvasRef = useRef<HTMLCanvasElement>(null);
+  const hlScratchCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const editingTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const elementDomRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const elementOverlayDomRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const strokeToolbarRef = useRef<HTMLDivElement | null>(null);
   const lastBgKeyRef = useRef<string>('');
   const latestSlideRef = useRef(slide);
@@ -381,6 +513,16 @@ export function WhiteboardCanvas({
   const hasPushedTextUndoRef = useRef<string | null>(null);
   const [spacePressed, setSpacePressed] = useState(false);
   const hasAutoFitRef = useRef(false);
+  const [copiedEntry, setCopiedEntry] = useState<CopiedElementEntry | null>(() => sharedCopiedElement);
+  const [justCopiedFeedback, setJustCopiedFeedback] = useState(false);
+  const copiedFeedbackTimerRef = useRef<number | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    screenX: number;
+    screenY: number;
+    worldX: number;
+    worldY: number;
+    targetElId: string | null;
+  } | null>(null);
 
   const dragElRef = useRef<ElementMoveDrag | ElementHandleDrag | null>(null);
   const dragStrokesRef = useRef<StrokesDragState | null>(null);
@@ -483,19 +625,118 @@ export function WhiteboardCanvas({
     }
   }, [pageHeight]);
 
+  const copyElementById = useCallback((id: string) => {
+    const found = latestSlideRef.current.elements.find((el) => el.id === id);
+    if (!found) return;
+    const entry: CopiedElementEntry = {
+      element: JSON.parse(JSON.stringify(found)) as BoardElement,
+      sourceSlideId: latestSlideRef.current.id,
+      pasteCount: 0,
+    };
+    sharedCopiedElement = entry;
+    setCopiedEntry(entry);
+    setJustCopiedFeedback(true);
+    if (copiedFeedbackTimerRef.current !== null) {
+      window.clearTimeout(copiedFeedbackTimerRef.current);
+    }
+    copiedFeedbackTimerRef.current = window.setTimeout(() => {
+      copiedFeedbackTimerRef.current = null;
+      setJustCopiedFeedback(false);
+    }, 1500);
+  }, []);
+
+  const pasteCopiedElement = useCallback(
+    (atWorldPt?: { x: number; y: number }) => {
+      if (readOnly) return;
+      const entry = sharedCopiedElement ?? copiedEntry;
+      if (!entry) return;
+      const nextCount = entry.pasteCount + 1;
+      const updatedEntry: CopiedElementEntry = { ...entry, pasteCount: nextCount };
+      sharedCopiedElement = updatedEntry;
+      setCopiedEntry(updatedEntry);
+
+      const isSameSlide = entry.sourceSlideId === latestSlideRef.current.id;
+      const offsetSteps = atWorldPt ? 0 : isSameSlide ? nextCount : nextCount - 1;
+      const pasted = cloneBoardElement(entry.element, {
+        offsetSteps,
+        targetCenter: atWorldPt,
+        pageHeight,
+      });
+
+      onChangeSlide(
+        (prev) => ({
+          ...prev,
+          elements: [...prev.elements, pasted],
+        }),
+        true,
+      );
+      onSelectStrokes?.([]);
+      onSelectElement(pasted.id);
+    },
+    [copiedEntry, onChangeSlide, onSelectElement, onSelectStrokes, pageHeight, readOnly],
+  );
+
+  const duplicateElementById = useCallback(
+    (id: string) => {
+      if (readOnly) return;
+      const found = latestSlideRef.current.elements.find((el) => el.id === id);
+      if (!found) return;
+      const cloned = cloneBoardElement(found, {
+        offsetSteps: 1,
+        pageHeight,
+      });
+      onChangeSlide(
+        (prev) => ({
+          ...prev,
+          elements: [...prev.elements, cloned],
+        }),
+        true,
+      );
+      onSelectStrokes?.([]);
+      onSelectElement(cloned.id);
+    },
+    [onChangeSlide, onSelectElement, onSelectStrokes, pageHeight, readOnly],
+  );
+
+  const clearCopiedElement = useCallback(() => {
+    sharedCopiedElement = null;
+    setCopiedEntry(null);
+    setJustCopiedFeedback(false);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (copiedFeedbackTimerRef.current !== null) {
+        window.clearTimeout(copiedFeedbackTimerRef.current);
+      }
+    };
+  }, []);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (
-        e.code === 'Space' &&
-        !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)
-      ) {
+      const target = e.target as HTMLElement | null;
+      const isEditableTarget =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        Boolean(target?.isContentEditable);
+
+      if (e.code === 'Space' && !isEditableTarget) {
         setSpacePressed(true);
       }
+
+      if (e.key === 'Escape') {
+        setContextMenu(null);
+        if (!editingTextId && selectedElementId) {
+          onSelectElement(null);
+        }
+      }
+
       if (
         (e.key === 'Delete' || e.key === 'Backspace') &&
         selectedElementId &&
         !editingTextId &&
-        !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) &&
+        !isEditableTarget &&
         !readOnly
       ) {
         onChangeSlide(
@@ -506,6 +747,37 @@ export function WhiteboardCanvas({
           true,
         );
         onSelectElement(null);
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !isEditableTarget && !editingTextId && !readOnly) {
+        const key = e.key.toLowerCase();
+        if (key === 'c' && selectedElementId) {
+          e.preventDefault();
+          copyElementById(selectedElementId);
+        } else if (key === 'x' && selectedElementId) {
+          const found = latestSlideRef.current.elements.find((el) => el.id === selectedElementId);
+          if (found) {
+            e.preventDefault();
+            copyElementById(selectedElementId);
+            if (!found.locked) {
+              onChangeSlide(
+                (prev) => ({
+                  ...prev,
+                  elements: prev.elements.filter((el) => el.id !== selectedElementId),
+                }),
+                true,
+              );
+              onSelectElement(null);
+            }
+          }
+        } else if (key === 'v' && (sharedCopiedElement || copiedEntry)) {
+          e.preventDefault();
+          pasteCopiedElement();
+        } else if (key === 'd' && selectedElementId) {
+          e.preventDefault();
+          duplicateElementById(selectedElementId);
+        }
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
@@ -517,7 +789,17 @@ export function WhiteboardCanvas({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [selectedElementId, editingTextId, readOnly, onChangeSlide, onSelectElement]);
+  }, [
+    copiedEntry,
+    copyElementById,
+    duplicateElementById,
+    editingTextId,
+    onChangeSlide,
+    onSelectElement,
+    pasteCopiedElement,
+    readOnly,
+    selectedElementId,
+  ]);
 
   const screenToWorld = useCallback(
     (clientX: number, clientY: number, clampToPage = false) => {
@@ -619,24 +901,45 @@ export function WhiteboardCanvas({
             }
           : committingStrokesOffsetRef.current;
 
+      const renderItems: RenderableStrokeItem[] = [];
       for (const s of slide.strokes) {
         const displayStroke =
           s.penType === 'laser'
             ? s
             : { ...s, color: adaptColorForBoard(s.color, isDarkBoard) };
-        if (
+        const hasOffset =
           activeInkOffset &&
           activeInkOffset.ids.has(s.id) &&
-          (activeInkOffset.dx !== 0 || activeInkOffset.dy !== 0)
-        ) {
-          inkCtx.save();
-          inkCtx.translate(activeInkOffset.dx, activeInkOffset.dy);
-          drawSingleStroke(inkCtx, displayStroke);
-          inkCtx.restore();
-        } else {
-          drawSingleStroke(inkCtx, displayStroke);
-        }
+          (activeInkOffset.dx !== 0 || activeInkOffset.dy !== 0);
+        renderItems.push({
+          stroke: displayStroke,
+          dx: hasOffset ? activeInkOffset.dx : 0,
+          dy: hasOffset ? activeInkOffset.dy : 0,
+        });
       }
+
+      activeStrokesRef.current.forEach((active) => {
+        if (active.isPalmErase || active.isCircleLoop) return;
+        renderItems.push({
+          stroke: {
+            id: 'active',
+            penType: active.penType,
+            color:
+              active.penType === 'laser'
+                ? active.color
+                : adaptColorForBoard(active.color, isDarkBoard),
+            width: active.width,
+            opacity: active.opacity,
+            points: active.points,
+            createdAt: active.startedAt,
+          },
+        });
+      });
+
+      if (!hlScratchCanvasRef.current && typeof document !== 'undefined') {
+        hlScratchCanvasRef.current = document.createElement('canvas');
+      }
+      renderStrokesSeamless(inkCtx, renderItems, hlScratchCanvasRef.current);
 
       activeStrokesRef.current.forEach((active) => {
         if (active.isPalmErase) {
@@ -679,20 +982,7 @@ export function WhiteboardCanvas({
           });
           inkCtx.stroke();
           inkCtx.restore();
-          return;
         }
-        drawSingleStroke(inkCtx, {
-          id: 'active',
-          penType: active.penType,
-          color:
-            active.penType === 'laser'
-              ? active.color
-              : adaptColorForBoard(active.color, isDarkBoard),
-          width: active.width,
-          opacity: active.opacity,
-          points: active.points,
-          createdAt: active.startedAt,
-        });
       });
 
       const now = Date.now();
@@ -845,12 +1135,19 @@ export function WhiteboardCanvas({
 
   const applyElementDomTransform = useCallback(
     (id: string, dx: number, dy: number, rot: number) => {
-      const dom = elementDomRefs.current.get(id);
-      if (!dom) return;
-      dom.style.willChange = 'transform';
-      dom.style.transform = rot
+      const transformValue = rot
         ? `translate3d(${dx}px, ${dy}px, 0) rotate(${rot}deg)`
         : `translate3d(${dx}px, ${dy}px, 0)`;
+      const dom = elementDomRefs.current.get(id);
+      if (dom) {
+        dom.style.willChange = 'transform';
+        dom.style.transform = transformValue;
+      }
+      const overlayDom = elementOverlayDomRefs.current.get(id);
+      if (overlayDom) {
+        overlayDom.style.willChange = 'transform';
+        overlayDom.style.transform = transformValue;
+      }
     },
     [],
   );
@@ -873,12 +1170,18 @@ export function WhiteboardCanvas({
   const commitElementMove = useCallback(
     (id: string, origX: number, origY: number, dx: number, dy: number) => {
       if (Math.abs(dx) <= 0.5 && Math.abs(dy) <= 0.5) {
-        const dom = elementDomRefs.current.get(id);
         const el = latestSlideRef.current.elements.find((item) => item.id === id);
+        const isLine = el?.kind === 'shape' && isLineShapeKind(el.shapeKind);
+        const baseTransform = !isLine && el?.rotation ? `rotate(${el.rotation}deg)` : '';
+        const dom = elementDomRefs.current.get(id);
         if (dom) {
-          const isLine = el?.kind === 'shape' && isLineShapeKind(el.shapeKind);
-          dom.style.transform = !isLine && el?.rotation ? `rotate(${el.rotation}deg)` : '';
+          dom.style.transform = baseTransform;
           dom.style.willChange = '';
+        }
+        const overlayDom = elementOverlayDomRefs.current.get(id);
+        if (overlayDom) {
+          overlayDom.style.transform = baseTransform;
+          overlayDom.style.willChange = '';
         }
         return;
       }
@@ -1034,6 +1337,14 @@ export function WhiteboardCanvas({
       dom.style.transform = !isLine && el.rotation ? `rotate(${el.rotation}deg)` : '';
       dom.style.willChange = '';
     });
+    elementOverlayDomRefs.current.forEach((dom, id) => {
+      if (id === activeDragId || id === activeThrowId) return;
+      const el = slide.elements.find((item) => item.id === id);
+      if (!el) return;
+      const isLine = el.kind === 'shape' && isLineShapeKind(el.shapeKind);
+      dom.style.transform = !isLine && el.rotation ? `rotate(${el.rotation}deg)` : '';
+      dom.style.willChange = '';
+    });
   }, [slide.elements]);
 
   // Synchronously clear committing ink offset once React commits updated strokes
@@ -1071,13 +1382,14 @@ export function WhiteboardCanvas({
     dragStrokesRef.current = null;
     committingStrokesOffsetRef.current = null;
     pendingHandleUpdateRef.current = null;
+    setContextMenu(null);
   }, [slide.id]);
 
   useEffect(() => {
-    if (toolMode !== 'select' || readOnly) {
+    if (readOnly) {
       commitActiveThrow();
     }
-  }, [toolMode, readOnly, commitActiveThrow]);
+  }, [readOnly, commitActiveThrow]);
 
   useEffect(() => {
     return () => {
@@ -1202,8 +1514,76 @@ export function WhiteboardCanvas({
     [onChangeSlide],
   );
 
+  const findTopElementAtWorldPoint = useCallback(
+    (worldPt: { x: number; y: number }): BoardElement | null => {
+      const elements = latestSlideRef.current.elements;
+      for (let i = elements.length - 1; i >= 0; i--) {
+        if (isPointOnElement(elements[i], worldPt, viewport.scale)) {
+          return elements[i];
+        }
+      }
+      return null;
+    },
+    [viewport.scale],
+  );
+
+  const beginElementMoveDrag = useCallback(
+    (e: React.PointerEvent, el: BoardElement, options?: { openTextEditOnTap?: boolean }) => {
+      if (el.locked) return;
+      const isLine = el.kind === 'shape' && isLineShapeKind(el.shapeKind);
+      let caughtDx = 0;
+      let caughtDy = 0;
+      if (throwAnimRef.current?.kind === 'element' && throwAnimRef.current.id === el.id) {
+        if (throwRafRef.current !== null) {
+          cancelAnimationFrame(throwRafRef.current);
+          throwRafRef.current = null;
+        }
+        caughtDx = throwAnimRef.current.dx;
+        caughtDy = throwAnimRef.current.dy;
+        throwAnimRef.current = null;
+      } else {
+        commitActiveThrow();
+      }
+
+      hasPushedDragUndoRef.current = false;
+      if (el.kind === 'webframe') {
+        setDraggingWebframeId(el.id);
+      }
+      try {
+        containerRef.current?.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore synthetic pointer capture failure
+      }
+      const wPt = screenToWorld(e.clientX, e.clientY, false);
+      const bounds = getElementBoundsDeltaLimits(el, pageHeight);
+      dragElRef.current = {
+        id: el.id,
+        mode: 'move',
+        startWorldX: wPt.x - caughtDx,
+        startWorldY: wPt.y - caughtDy,
+        origX: el.x,
+        origY: el.y,
+        origRot: !isLine ? el.rotation || 0 : 0,
+        minDx: bounds.minDx,
+        maxDx: bounds.maxDx,
+        minDy: bounds.minDy,
+        maxDy: bounds.maxDy,
+        currentDx: caughtDx,
+        currentDy: caughtDy,
+        moved: Math.abs(caughtDx) > 0.5 || Math.abs(caughtDy) > 0.5,
+        velSamples: [{ x: wPt.x, y: wPt.y, t: performance.now() }],
+        openTextEditOnTap: options?.openTextEditOnTap,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+      };
+    },
+    [commitActiveThrow, pageHeight, screenToWorld],
+  );
+
   const handlePointerDown = (e: React.PointerEvent) => {
+    setContextMenu(null);
     onStartCanvasInteraction?.();
+    if (e.button === 2) return;
     if (readOnly) {
       (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
       panDragRef.current = { startX: e.clientX, startY: e.clientY, origVp: { ...viewport } };
@@ -1255,6 +1635,19 @@ export function WhiteboardCanvas({
       (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
       panDragRef.current = { startX: e.clientX, startY: e.clientY, origVp: { ...viewport } };
       return;
+    }
+
+    if ((effectiveTool === 'select' || e.altKey) && !isBroadPalm) {
+      const hitEl = findTopElementAtWorldPoint(worldPt);
+      if (hitEl && editingTextId !== hitEl.id) {
+        setEditingTextId(null);
+        onSelectStrokes?.([]);
+        onSelectElement(hitEl.id);
+        if (!hitEl.locked) {
+          beginElementMoveDrag(e, hitEl);
+        }
+        return;
+      }
     }
 
     if (effectiveTool !== 'select') {
@@ -1450,6 +1843,15 @@ export function WhiteboardCanvas({
       const wPt = screenToWorld(e.clientX, e.clientY, false);
 
       if (d.mode === 'move') {
+        if (
+          d.openTextEditOnTap &&
+          !d.moved &&
+          d.startClientX !== undefined &&
+          d.startClientY !== undefined &&
+          Math.hypot(e.clientX - d.startClientX, e.clientY - d.startClientY) < 5
+        ) {
+          return;
+        }
         const movedEl = latestSlideRef.current.elements.find((item) => item.id === d.id);
         const isWebframe = movedEl?.kind === 'webframe';
         const nextDx = isWebframe
@@ -1713,40 +2115,45 @@ export function WhiteboardCanvas({
       onWebframeDragMoveRef.current?.(null);
 
       if (d.mode === 'move') {
-        const droppedEl = latestSlideRef.current.elements.find((item) => item.id === d.id);
-        if (
-          droppedEl?.kind === 'webframe' &&
-          e.type !== 'pointercancel' &&
-          onWebframeDropToMarginRef.current?.(droppedEl.id, droppedEl.url, droppedEl.title, e.clientX)
-        ) {
+        if (d.openTextEditOnTap && !d.moved && e.type !== 'pointercancel') {
           applyElementDomTransform(d.id, 0, 0, d.origRot);
+          setEditingTextId(d.id);
         } else {
-          const finalDx = clampDelta(d.currentDx, d.minDx, d.maxDx);
-          const finalDy = clampDelta(d.currentDy, d.minDy, d.maxDy);
-          const now = performance.now();
-          const { vx, vy } = e.type === 'pointercancel' ? { vx: 0, vy: 0 } : computeThrowVelocity(d.velSamples, now);
-          if (Math.hypot(vx, vy) >= THROW_MIN_SPEED) {
-            applyElementDomTransform(d.id, finalDx, finalDy, d.origRot);
-            startThrowLoop({
-              kind: 'element',
-              slideId: slide.id,
-              id: d.id,
-              origX: d.origX,
-              origY: d.origY,
-              origRot: d.origRot,
-              dx: finalDx,
-              dy: finalDy,
-              minDx: d.minDx,
-              maxDx: d.maxDx,
-              minDy: d.minDy,
-              maxDy: d.maxDy,
-              vx,
-              vy,
-              lastTime: now,
-            });
-          } else if (d.moved || Math.abs(finalDx) > 0.5 || Math.abs(finalDy) > 0.5) {
-            applyElementDomTransform(d.id, finalDx, finalDy, d.origRot);
-            commitElementMove(d.id, d.origX, d.origY, finalDx, finalDy);
+          const droppedEl = latestSlideRef.current.elements.find((item) => item.id === d.id);
+          if (
+            droppedEl?.kind === 'webframe' &&
+            e.type !== 'pointercancel' &&
+            onWebframeDropToMarginRef.current?.(droppedEl.id, droppedEl.url, droppedEl.title, e.clientX)
+          ) {
+            applyElementDomTransform(d.id, 0, 0, d.origRot);
+          } else {
+            const finalDx = clampDelta(d.currentDx, d.minDx, d.maxDx);
+            const finalDy = clampDelta(d.currentDy, d.minDy, d.maxDy);
+            const now = performance.now();
+            const { vx, vy } = e.type === 'pointercancel' ? { vx: 0, vy: 0 } : computeThrowVelocity(d.velSamples, now);
+            if (Math.hypot(vx, vy) >= THROW_MIN_SPEED) {
+              applyElementDomTransform(d.id, finalDx, finalDy, d.origRot);
+              startThrowLoop({
+                kind: 'element',
+                slideId: slide.id,
+                id: d.id,
+                origX: d.origX,
+                origY: d.origY,
+                origRot: d.origRot,
+                dx: finalDx,
+                dy: finalDy,
+                minDx: d.minDx,
+                maxDx: d.maxDx,
+                minDy: d.minDy,
+                maxDy: d.maxDy,
+                vx,
+                vy,
+                lastTime: now,
+              });
+            } else if (d.moved || Math.abs(finalDx) > 0.5 || Math.abs(finalDy) > 0.5) {
+              applyElementDomTransform(d.id, finalDx, finalDy, d.origRot);
+              commitElementMove(d.id, d.origX, d.origY, finalDx, finalDy);
+            }
           }
         }
       }
@@ -2024,6 +2431,34 @@ export function WhiteboardCanvas({
     if (selectedElementId === id) onSelectElement(null);
   };
 
+  const handleContextMenu = (e: React.MouseEvent) => {
+    if (readOnly) return;
+    const target = e.target as HTMLElement | null;
+    if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target?.isContentEditable) {
+      return;
+    }
+    e.preventDefault();
+    const containerRect = containerRef.current?.getBoundingClientRect();
+    if (!containerRect) return;
+    const worldPt = screenToWorld(e.clientX, e.clientY, true);
+    const hitEl = findTopElementAtWorldPoint(worldPt);
+    if (hitEl) {
+      onSelectStrokes?.([]);
+      onSelectElement(hitEl.id);
+    }
+    const menuW = 196;
+    const menuH = 220;
+    const screenX = Math.max(8, Math.min(containerRect.width - menuW - 8, e.clientX - containerRect.left));
+    const screenY = Math.max(8, Math.min(containerRect.height - menuH - 8, e.clientY - containerRect.top));
+    setContextMenu({
+      screenX,
+      screenY,
+      worldX: worldPt.x,
+      worldY: worldPt.y,
+      targetElId: hitEl ? hitEl.id : selectedElementId,
+    });
+  };
+
   const curtain = slide.curtain;
 
   return (
@@ -2033,6 +2468,7 @@ export function WhiteboardCanvas({
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
+      onContextMenu={handleContextMenu}
       onPointerLeave={() => {
         hoverWorldPtRef.current = null;
         if (toolMode === 'eraser') redrawCanvas();
@@ -2084,7 +2520,6 @@ export function WhiteboardCanvas({
         className="pointer-events-none absolute top-0 left-0"
       >
         {slide.elements.map((el) => {
-          const isSelected = selectedElementId === el.id && !readOnly;
           const isLine = el.kind === 'shape' && isLineShapeKind(el.shapeKind);
 
           // For line shapes, compute normalized bounding box so negative w/h lines align accurately
@@ -2093,25 +2528,21 @@ export function WhiteboardCanvas({
           const boxW = isLine ? Math.max(Math.abs(el.w), 16) : Math.abs(el.w);
           const boxH = isLine ? Math.max(Math.abs(el.h), 16) : Math.abs(el.h);
 
-          const startRelX = isLine ? el.x - boxLeft : 0;
-          const startRelY = isLine ? el.y - boxTop : 0;
-          const endRelX = isLine ? el.x + el.w - boxLeft : 0;
-          const endRelY = isLine ? el.y + el.h - boxTop : 0;
-
           const canInteractFrame = !readOnly && toolMode === 'select';
           const allowPointerEvents =
             toolMode === 'select' ||
+            editingTextId === el.id ||
             (toolMode === 'text' && el.kind === 'text') ||
-              (readOnly &&
-                (el.kind === 'equation' ||
-                  el.kind === 'sorting' ||
-                  el.kind === 'reveal' ||
-                  el.kind === 'model3d' ||
-                  el.kind === 'graph' ||
-                  el.kind === 'table' ||
-                  el.kind === 'video' ||
-                  el.kind === 'audio' ||
-                  el.kind === 'webframe'));
+            (readOnly &&
+              (el.kind === 'equation' ||
+                el.kind === 'sorting' ||
+                el.kind === 'reveal' ||
+                el.kind === 'model3d' ||
+                el.kind === 'graph' ||
+                el.kind === 'table' ||
+                el.kind === 'video' ||
+                el.kind === 'audio' ||
+                el.kind === 'webframe'));
 
           return (
             <div
@@ -2130,13 +2561,23 @@ export function WhiteboardCanvas({
                 pointerEvents: allowPointerEvents ? 'auto' : 'none',
               }}
               onPointerDown={(e) => {
+                if (e.button === 2) return;
+                setContextMenu(null);
                 onStartCanvasInteraction?.();
                 if (toolMode === 'text' && el.kind === 'text' && !readOnly) {
+                  if (editingTextId === el.id) {
+                    e.stopPropagation();
+                    return;
+                  }
                   e.stopPropagation();
                   e.preventDefault();
                   onSelectStrokes?.([]);
                   onSelectElement(el.id);
-                  setEditingTextId(el.id);
+                  if (!el.locked) {
+                    beginElementMoveDrag(e, el, { openTextEditOnTap: true });
+                  } else {
+                    setEditingTextId(el.id);
+                  }
                   return;
                 }
                 if (toolMode !== 'select' && e.pointerType === 'pen') return;
@@ -2161,58 +2602,17 @@ export function WhiteboardCanvas({
                   onSelectElement(el.id);
 
                   if (!el.locked) {
-                    let caughtDx = 0;
-                    let caughtDy = 0;
-                    if (throwAnimRef.current?.kind === 'element' && throwAnimRef.current.id === el.id) {
-                      if (throwRafRef.current !== null) {
-                        cancelAnimationFrame(throwRafRef.current);
-                        throwRafRef.current = null;
-                      }
-                      caughtDx = throwAnimRef.current.dx;
-                      caughtDy = throwAnimRef.current.dy;
-                      throwAnimRef.current = null;
-                    } else {
-                      commitActiveThrow();
-                    }
-
-                    hasPushedDragUndoRef.current = false;
-                    if (el.kind === 'webframe') {
-                      setDraggingWebframeId(el.id);
-                    }
-                    try {
-                      containerRef.current?.setPointerCapture(e.pointerId);
-                    } catch {
-                      // ignore synthetic pointer capture failure
-                    }
-                    const wPt = screenToWorld(e.clientX, e.clientY, false);
-                    const bounds = getElementBoundsDeltaLimits(el, pageHeight);
-                    dragElRef.current = {
-                      id: el.id,
-                      mode: 'move',
-                      startWorldX: wPt.x - caughtDx,
-                      startWorldY: wPt.y - caughtDy,
-                      origX: el.x,
-                      origY: el.y,
-                      origRot: !isLine ? el.rotation || 0 : 0,
-                      minDx: bounds.minDx,
-                      maxDx: bounds.maxDx,
-                      minDy: bounds.minDy,
-                      maxDy: bounds.maxDy,
-                      currentDx: caughtDx,
-                      currentDy: caughtDy,
-                      moved: Math.abs(caughtDx) > 0.5 || Math.abs(caughtDy) > 0.5,
-                      velSamples: [{ x: wPt.x, y: wPt.y, t: performance.now() }],
-                    };
+                    beginElementMoveDrag(e, el);
                   }
                 }
               }}
               className={`absolute group ${
-                canInteractFrame && !el.locked && editingTextId !== el.id
+                (canInteractFrame || (toolMode === 'text' && el.kind === 'text')) &&
+                !el.locked &&
+                editingTextId !== el.id
                   ? 'cursor-move touch-none select-none'
                   : ''
-              } ${
-                isSelected && !isLine ? 'ring-2 ring-blue-600 ring-offset-2 rounded-lg' : ''
-              } ${isSelected && isLine ? 'ring-1 ring-blue-400/60 rounded' : ''}`}
+              }`}
             >
               {el.kind === 'shape' && <ShapeSvg shape={el} isDarkBoard={isDarkBoard} />}
 
@@ -2503,216 +2903,6 @@ export function WhiteboardCanvas({
                 </div>
               )}
 
-              {/* Selection Action Bar + Resize / Rotate / Line Endpoint Handles */}
-              {isSelected && (
-                <>
-                  <div
-                    onPointerDown={(e) => e.stopPropagation()}
-                    className="absolute -top-11 right-0 flex items-center gap-1.5 bg-slate-900 text-white rounded-xl px-2 py-1.5 shadow-md text-xs z-30"
-                  >
-                    {el.kind === 'text' && editingTextId !== el.id && (
-                      <button
-                        type="button"
-                        onClick={() => setEditingTextId(el.id)}
-                        className="px-2 py-1 hover:bg-slate-700 rounded-lg inline-flex items-center gap-1.5 font-medium"
-                        title="Edit text"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                        Edit
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => updateElement(el.id, { locked: !el.locked })}
-                      className="p-1.5 hover:bg-slate-700 rounded-lg"
-                      title={el.locked ? 'Unlock' : 'Lock position'}
-                    >
-                      {el.locked ? <Lock className="w-4 h-4" /> : <Unlock className="w-4 h-4" />}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => deleteElement(el.id)}
-                      className="p-1.5 hover:bg-red-600 rounded-lg"
-                      title="Delete element"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  {/* Line-Specific Start & End Endpoint Handles for changing length and orientation */}
-                  {!el.locked && isLine && (
-                    <>
-                      <button
-                        type="button"
-                        aria-label="Drag line start point"
-                        style={{ left: startRelX, top: startRelY, transform: 'translate(-50%, -50%)' }}
-                        onPointerDown={(e) => {
-                          e.stopPropagation();
-                          (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-                          const wPt = screenToWorld(e.clientX, e.clientY, false);
-                          dragElRef.current = {
-                            id: el.id,
-                            mode: 'line-start',
-                            startWorldX: wPt.x,
-                            startWorldY: wPt.y,
-                            origX: el.x,
-                            origY: el.y,
-                            origW: el.w,
-                            origH: el.h,
-                            origRot: 0,
-                          };
-                        }}
-                        className="absolute w-6 h-6 rounded-full bg-white border-2 border-blue-700 shadow-md cursor-crosshair z-30"
-                        title="Drag to adjust start endpoint & orientation"
-                      />
-                      <button
-                        type="button"
-                        aria-label="Drag line end point"
-                        style={{ left: endRelX, top: endRelY, transform: 'translate(-50%, -50%)' }}
-                        onPointerDown={(e) => {
-                          e.stopPropagation();
-                          (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-                          const wPt = screenToWorld(e.clientX, e.clientY, false);
-                          dragElRef.current = {
-                            id: el.id,
-                            mode: 'line-end',
-                            startWorldX: wPt.x,
-                            startWorldY: wPt.y,
-                            origX: el.x,
-                            origY: el.y,
-                            origW: el.w,
-                            origH: el.h,
-                            origRot: 0,
-                          };
-                        }}
-                        className="absolute w-6 h-6 rounded-full bg-blue-700 border-2 border-white shadow-md cursor-crosshair z-30"
-                        title="Drag to adjust end length & orientation"
-                      />
-                    </>
-                  )}
-
-                  {/* 2D Shape Rotation Handle + Text Width/Height Handles + Corner Handle */}
-                  {!el.locked && !isLine && (
-                    <>
-                      {el.kind === 'shape' && (
-                        <div className="absolute -top-11 left-1/2 -translate-x-1/2 flex flex-col items-center z-30">
-                          <button
-                            type="button"
-                            aria-label="Rotate shape"
-                            onPointerDown={(e) => {
-                              e.stopPropagation();
-                              hasPushedDragUndoRef.current = false;
-                              (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-                              const wPt = screenToWorld(e.clientX, e.clientY, false);
-                              dragElRef.current = {
-                                id: el.id,
-                                mode: 'rotate',
-                                startWorldX: wPt.x,
-                                startWorldY: wPt.y,
-                                origX: el.x,
-                                origY: el.y,
-                                origW: el.w,
-                                origH: el.h,
-                                origRot: el.rotation || 0,
-                              };
-                            }}
-                            className="w-8 h-8 rounded-full bg-white border-2 border-blue-700 text-blue-700 shadow-md flex items-center justify-center cursor-grab active:cursor-grabbing"
-                            title="Drag to rotate (hold Shift for 15° snap)"
-                          >
-                            <RotateCw className="w-4 h-4" />
-                          </button>
-                        </div>
-                      )}
-
-                      {el.kind === 'text' && (
-                        <>
-                          {/* Right-edge handle: make text box wider/narrower without changing font size */}
-                          <button
-                            type="button"
-                            aria-label="Resize text box width"
-                            onPointerDown={(e) => {
-                              e.stopPropagation();
-                              hasPushedDragUndoRef.current = false;
-                              (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-                              const wPt = screenToWorld(e.clientX, e.clientY, false);
-                              dragElRef.current = {
-                                id: el.id,
-                                mode: 'resize-w',
-                                startWorldX: wPt.x,
-                                startWorldY: wPt.y,
-                                origX: el.x,
-                                origY: el.y,
-                                origW: el.w,
-                                origH: el.h,
-                                origRot: el.rotation || 0,
-                                origFontSize: el.fontSize,
-                              };
-                            }}
-                            className="absolute top-1/2 -right-2 -translate-y-1/2 w-3.5 h-9 rounded-full bg-white border-2 border-blue-700 shadow-md cursor-ew-resize z-30"
-                            title="Drag right edge to make text box longer/shorter (keeps font size)"
-                          />
-                          {/* Bottom-edge handle: make text box taller/shorter without changing font size */}
-                          <button
-                            type="button"
-                            aria-label="Resize text box height"
-                            onPointerDown={(e) => {
-                              e.stopPropagation();
-                              hasPushedDragUndoRef.current = false;
-                              (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-                              const wPt = screenToWorld(e.clientX, e.clientY, false);
-                              dragElRef.current = {
-                                id: el.id,
-                                mode: 'resize-h',
-                                startWorldX: wPt.x,
-                                startWorldY: wPt.y,
-                                origX: el.x,
-                                origY: el.y,
-                                origW: el.w,
-                                origH: el.h,
-                                origRot: el.rotation || 0,
-                                origFontSize: el.fontSize,
-                              };
-                            }}
-                            className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-9 h-3.5 rounded-full bg-white border-2 border-blue-700 shadow-md cursor-ns-resize z-30"
-                            title="Drag bottom edge to make text box taller/shorter (keeps font size)"
-                          />
-                        </>
-                      )}
-
-                      <button
-                        type="button"
-                        aria-label={el.kind === 'text' ? 'Drag corner to resize text size' : 'Resize element'}
-                        onPointerDown={(e) => {
-                          e.stopPropagation();
-                          hasPushedDragUndoRef.current = false;
-                          (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-                          const wPt = screenToWorld(e.clientX, e.clientY, false);
-                          dragElRef.current = {
-                            id: el.id,
-                            mode: el.kind === 'text' ? 'text-scale-corner' : 'resize',
-                            startWorldX: wPt.x,
-                            startWorldY: wPt.y,
-                            origX: el.x,
-                            origY: el.y,
-                            origW: el.w,
-                            origH: el.h,
-                            origRot: el.rotation || 0,
-                            origFontSize: el.kind === 'text' ? el.fontSize : undefined,
-                          };
-                        }}
-                        title={
-                          el.kind === 'text'
-                            ? 'Drag corner to scale text font size'
-                            : 'Drag corner to resize'
-                        }
-                        className="absolute -bottom-3 -right-3 w-7 h-7 rounded-full bg-blue-700 border-2 border-white shadow-md cursor-nwse-resize flex items-center justify-center z-30"
-                      >
-                        <Move className="w-3.5 h-3.5 text-white" />
-                      </button>
-                    </>
-                  )}
-                </>
-              )}
             </div>
           );
         })}
@@ -2721,7 +2911,7 @@ export function WhiteboardCanvas({
       {/* Layer 4: Top Live Ink Canvas (sits cleanly over images, shapes, graphs & webframes) */}
       <canvas ref={inkCanvasRef} className="absolute inset-0 w-full h-full pointer-events-none z-10" />
 
-      {/* Layer 5: Floating Page Controls (Selected Ink Actions, Tap-to-Erase & Add Space Below) */}
+      {/* Layer 5: Floating Page Controls (Element Move Grips, Selection Handles, Selected Ink Actions & Add Space Below) */}
       <div
         style={{
           transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.scale})`,
@@ -2731,6 +2921,396 @@ export function WhiteboardCanvas({
         }}
         className="pointer-events-none absolute top-0 left-0 z-20"
       >
+        {!readOnly &&
+          slide.elements.map((el) => {
+            const isSelected = selectedElementId === el.id;
+            if (el.locked && !isSelected) return null;
+
+            const isLine = el.kind === 'shape' && isLineShapeKind(el.shapeKind);
+            const boxLeft = isLine ? Math.min(el.x, el.x + el.w) : el.x;
+            const boxTop = isLine ? Math.min(el.y, el.y + el.h) : el.y;
+            const boxW = isLine ? Math.max(Math.abs(el.w), 16) : Math.abs(el.w);
+            const boxH = isLine ? Math.max(Math.abs(el.h), 16) : Math.abs(el.h);
+
+            const startRelX = isLine ? el.x - boxLeft : 0;
+            const startRelY = isLine ? el.y - boxTop : 0;
+            const endRelX = isLine ? el.x + el.w - boxLeft : 0;
+            const endRelY = isLine ? el.y + el.h - boxTop : 0;
+            const lineMidX = (startRelX + endRelX) / 2;
+            const lineMidY = (startRelY + endRelY) / 2;
+
+            return (
+              <div
+                key={`overlay_${el.id}`}
+                ref={(node) => {
+                  if (node) elementOverlayDomRefs.current.set(el.id, node);
+                  else elementOverlayDomRefs.current.delete(el.id);
+                }}
+                style={{
+                  left: boxLeft,
+                  top: boxTop,
+                  width: boxW,
+                  height: boxH,
+                  transform: !isLine && el.rotation ? `rotate(${el.rotation}deg)` : undefined,
+                  transformOrigin: 'center center',
+                }}
+                className="pointer-events-none absolute"
+              >
+                {/* Direct Move Grip: always reachable in Pen, Shape, Text, Eraser, Laser, Pan, or Select */}
+                {!el.locked && editingTextId !== el.id && (
+                  <button
+                    type="button"
+                    aria-label={`Move ${getElementKindLabel(el)}`}
+                    style={
+                      isLine
+                        ? { left: lineMidX, top: lineMidY, transform: 'translate(-50%, -50%)' }
+                        : { left: -12, top: -12 }
+                    }
+                    onPointerDown={(e) => {
+                      if (e.button === 2) return;
+                      e.stopPropagation();
+                      e.preventDefault();
+                      setContextMenu(null);
+                      onStartCanvasInteraction?.();
+                      setEditingTextId(null);
+                      onSelectStrokes?.([]);
+                      onSelectElement(el.id);
+                      beginElementMoveDrag(e, el);
+                    }}
+                    onDoubleClick={(e) => {
+                      if (el.kind === 'text') {
+                        e.stopPropagation();
+                        onSelectElement(el.id);
+                        setEditingTextId(el.id);
+                      }
+                    }}
+                    title={`Drag to move ${getElementKindLabel(el).toLowerCase()} (without switching tools)`}
+                    className={`pointer-events-auto absolute w-6 h-6 rounded-full flex items-center justify-center shadow-sm border transition-all cursor-move touch-none ${
+                      isSelected
+                        ? 'bg-blue-600 text-white border-white shadow-md z-30 opacity-100 scale-105'
+                        : 'bg-white/90 dark:bg-slate-800/90 text-slate-600 dark:text-slate-200 border-slate-300 dark:border-slate-600 opacity-55 hover:opacity-100 hover:scale-110 hover:border-blue-600 hover:text-blue-600 z-20'
+                    }`}
+                  >
+                    <Move className="w-3.5 h-3.5" />
+                  </button>
+                )}
+
+                {isSelected && (
+                  <>
+                    {/* Selection Ring */}
+                    <div
+                      className={`pointer-events-none absolute inset-0 ${
+                        isLine
+                          ? 'ring-1 ring-blue-400/60 rounded'
+                          : 'ring-2 ring-blue-600 ring-offset-2 rounded-lg'
+                      }`}
+                    />
+
+                    {/* Perimeter Edge Drag Strips (leaves box interior open for drawing ink) */}
+                    {!el.locked && !isLine && editingTextId !== el.id && (
+                      <>
+                        <div
+                          onPointerDown={(e) => {
+                            if (e.button === 2) return;
+                            e.stopPropagation();
+                            setContextMenu(null);
+                            onStartCanvasInteraction?.();
+                            beginElementMoveDrag(e, el);
+                          }}
+                          title="Drag border to move"
+                          className="pointer-events-auto absolute -top-1.5 left-3 right-3 h-3 cursor-move touch-none"
+                        />
+                        <div
+                          onPointerDown={(e) => {
+                            if (e.button === 2) return;
+                            e.stopPropagation();
+                            setContextMenu(null);
+                            onStartCanvasInteraction?.();
+                            beginElementMoveDrag(e, el);
+                          }}
+                          title="Drag border to move"
+                          className="pointer-events-auto absolute -bottom-1.5 left-3 right-3 h-3 cursor-move touch-none"
+                        />
+                        <div
+                          onPointerDown={(e) => {
+                            if (e.button === 2) return;
+                            e.stopPropagation();
+                            setContextMenu(null);
+                            onStartCanvasInteraction?.();
+                            beginElementMoveDrag(e, el);
+                          }}
+                          title="Drag border to move"
+                          className="pointer-events-auto absolute top-3 bottom-3 -left-1.5 w-3 cursor-move touch-none"
+                        />
+                        <div
+                          onPointerDown={(e) => {
+                            if (e.button === 2) return;
+                            e.stopPropagation();
+                            setContextMenu(null);
+                            onStartCanvasInteraction?.();
+                            beginElementMoveDrag(e, el);
+                          }}
+                          title="Drag border to move"
+                          className="pointer-events-auto absolute top-3 bottom-3 -right-1.5 w-3 cursor-move touch-none"
+                        />
+                      </>
+                    )}
+
+                    {/* Floating Selection Action Bar */}
+                    <div
+                      onPointerDown={(e) => e.stopPropagation()}
+                      className="pointer-events-auto absolute -top-11 right-0 flex items-center gap-1 bg-slate-900 text-white rounded-xl px-2 py-1 shadow-md text-xs z-30 border border-slate-700/80 whitespace-nowrap"
+                    >
+                      {!el.locked && (
+                        <button
+                          type="button"
+                          onPointerDown={(e) => {
+                            if (e.button === 2) return;
+                            e.stopPropagation();
+                            e.preventDefault();
+                            setContextMenu(null);
+                            setEditingTextId(null);
+                            beginElementMoveDrag(e, el);
+                          }}
+                          className="px-2 py-1 hover:bg-slate-700 rounded-lg inline-flex items-center gap-1 font-medium cursor-move touch-none"
+                          title="Drag to move"
+                        >
+                          <Move className="w-3.5 h-3.5" />
+                          Move
+                        </button>
+                      )}
+                      {el.kind === 'text' && editingTextId !== el.id && (
+                        <button
+                          type="button"
+                          onClick={() => setEditingTextId(el.id)}
+                          className="px-2 py-1 hover:bg-slate-700 rounded-lg inline-flex items-center gap-1 font-medium"
+                          title="Edit text"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          Edit
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => copyElementById(el.id)}
+                        className="px-2 py-1 hover:bg-slate-700 rounded-lg inline-flex items-center gap-1 font-medium"
+                        title="Copy (Ctrl+C)"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        Copy
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => duplicateElementById(el.id)}
+                        className="p-1.5 hover:bg-slate-700 rounded-lg"
+                        title="Duplicate (Ctrl+D)"
+                      >
+                        <CopyPlus className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateElement(el.id, { locked: !el.locked })}
+                        className="p-1.5 hover:bg-slate-700 rounded-lg"
+                        title={el.locked ? 'Unlock' : 'Lock position'}
+                      >
+                        {el.locked ? <Lock className="w-4 h-4" /> : <Unlock className="w-4 h-4" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteElement(el.id)}
+                        className="p-1.5 hover:bg-red-600 rounded-lg"
+                        title="Delete element"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingTextId(null);
+                          onSelectElement(null);
+                        }}
+                        className="p-1.5 hover:bg-slate-700 rounded-lg text-slate-300"
+                        title="Done (Esc)"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    {/* Line-Specific Start & End Endpoint Handles */}
+                    {!el.locked && isLine && (
+                      <>
+                        <button
+                          type="button"
+                          aria-label="Drag line start point"
+                          style={{ left: startRelX, top: startRelY, transform: 'translate(-50%, -50%)' }}
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                            const wPt = screenToWorld(e.clientX, e.clientY, false);
+                            dragElRef.current = {
+                              id: el.id,
+                              mode: 'line-start',
+                              startWorldX: wPt.x,
+                              startWorldY: wPt.y,
+                              origX: el.x,
+                              origY: el.y,
+                              origW: el.w,
+                              origH: el.h,
+                              origRot: 0,
+                            };
+                          }}
+                          className="pointer-events-auto absolute w-6 h-6 rounded-full bg-white border-2 border-blue-700 shadow-md cursor-crosshair z-30"
+                          title="Drag to adjust start endpoint & orientation"
+                        />
+                        <button
+                          type="button"
+                          aria-label="Drag line end point"
+                          style={{ left: endRelX, top: endRelY, transform: 'translate(-50%, -50%)' }}
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                            const wPt = screenToWorld(e.clientX, e.clientY, false);
+                            dragElRef.current = {
+                              id: el.id,
+                              mode: 'line-end',
+                              startWorldX: wPt.x,
+                              startWorldY: wPt.y,
+                              origX: el.x,
+                              origY: el.y,
+                              origW: el.w,
+                              origH: el.h,
+                              origRot: 0,
+                            };
+                          }}
+                          className="pointer-events-auto absolute w-6 h-6 rounded-full bg-blue-700 border-2 border-white shadow-md cursor-crosshair z-30"
+                          title="Drag to adjust end length & orientation"
+                        />
+                      </>
+                    )}
+
+                    {/* 2D Shape Rotation Handle + Text Width/Height Handles + Corner Handle */}
+                    {!el.locked && !isLine && editingTextId !== el.id && (
+                      <>
+                        {el.kind === 'shape' && (
+                          <div className="pointer-events-auto absolute -top-11 left-1/2 -translate-x-1/2 flex flex-col items-center z-30">
+                            <button
+                              type="button"
+                              aria-label="Rotate shape"
+                              onPointerDown={(e) => {
+                                e.stopPropagation();
+                                hasPushedDragUndoRef.current = false;
+                                (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                                const wPt = screenToWorld(e.clientX, e.clientY, false);
+                                dragElRef.current = {
+                                  id: el.id,
+                                  mode: 'rotate',
+                                  startWorldX: wPt.x,
+                                  startWorldY: wPt.y,
+                                  origX: el.x,
+                                  origY: el.y,
+                                  origW: el.w,
+                                  origH: el.h,
+                                  origRot: el.rotation || 0,
+                                };
+                              }}
+                              className="w-8 h-8 rounded-full bg-white border-2 border-blue-700 text-blue-700 shadow-md flex items-center justify-center cursor-grab active:cursor-grabbing"
+                              title="Drag to rotate (hold Shift for 15° snap)"
+                            >
+                              <RotateCw className="w-4 h-4" />
+                            </button>
+                          </div>
+                        )}
+
+                        {el.kind === 'text' && (
+                          <>
+                            <button
+                              type="button"
+                              aria-label="Resize text box width"
+                              onPointerDown={(e) => {
+                                e.stopPropagation();
+                                hasPushedDragUndoRef.current = false;
+                                (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                                const wPt = screenToWorld(e.clientX, e.clientY, false);
+                                dragElRef.current = {
+                                  id: el.id,
+                                  mode: 'resize-w',
+                                  startWorldX: wPt.x,
+                                  startWorldY: wPt.y,
+                                  origX: el.x,
+                                  origY: el.y,
+                                  origW: el.w,
+                                  origH: el.h,
+                                  origRot: el.rotation || 0,
+                                  origFontSize: el.fontSize,
+                                };
+                              }}
+                              className="pointer-events-auto absolute top-1/2 -right-2 -translate-y-1/2 w-3.5 h-9 rounded-full bg-white border-2 border-blue-700 shadow-md cursor-ew-resize z-30"
+                              title="Drag right edge to make text box longer/shorter (keeps font size)"
+                            />
+                            <button
+                              type="button"
+                              aria-label="Resize text box height"
+                              onPointerDown={(e) => {
+                                e.stopPropagation();
+                                hasPushedDragUndoRef.current = false;
+                                (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                                const wPt = screenToWorld(e.clientX, e.clientY, false);
+                                dragElRef.current = {
+                                  id: el.id,
+                                  mode: 'resize-h',
+                                  startWorldX: wPt.x,
+                                  startWorldY: wPt.y,
+                                  origX: el.x,
+                                  origY: el.y,
+                                  origW: el.w,
+                                  origH: el.h,
+                                  origRot: el.rotation || 0,
+                                  origFontSize: el.fontSize,
+                                };
+                              }}
+                              className="pointer-events-auto absolute -bottom-2 left-1/2 -translate-x-1/2 w-9 h-3.5 rounded-full bg-white border-2 border-blue-700 shadow-md cursor-ns-resize z-30"
+                              title="Drag bottom edge to make text box taller/shorter (keeps font size)"
+                            />
+                          </>
+                        )}
+
+                        <button
+                          type="button"
+                          aria-label={el.kind === 'text' ? 'Drag corner to resize text size' : 'Resize element'}
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            hasPushedDragUndoRef.current = false;
+                            (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                            const wPt = screenToWorld(e.clientX, e.clientY, false);
+                            dragElRef.current = {
+                              id: el.id,
+                              mode: el.kind === 'text' ? 'text-scale-corner' : 'resize',
+                              startWorldX: wPt.x,
+                              startWorldY: wPt.y,
+                              origX: el.x,
+                              origY: el.y,
+                              origW: el.w,
+                              origH: el.h,
+                              origRot: el.rotation || 0,
+                              origFontSize: el.kind === 'text' ? el.fontSize : undefined,
+                            };
+                          }}
+                          title={
+                            el.kind === 'text'
+                              ? 'Drag corner to scale text font size'
+                              : 'Drag corner to resize'
+                          }
+                          className="pointer-events-auto absolute -bottom-3 -right-3 w-7 h-7 rounded-full bg-blue-700 border-2 border-white shadow-md cursor-nwse-resize flex items-center justify-center z-30"
+                        >
+                          <Move className="w-3.5 h-3.5 text-white" />
+                        </button>
+                      </>
+                    )}
+                  </>
+                )}
+              </div>
+            );
+          })}
         {(() => {
           if (selectedStrokeIds.length === 0) return null;
           const pts = slide.strokes
@@ -2958,6 +3538,157 @@ export function WhiteboardCanvas({
           </button>
         </div>
       )}
+
+      {/* Floating Clipboard Paste Pill (supports mouse/touch paste across slides) */}
+      {!readOnly && copiedEntry && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="absolute bottom-3 right-3 z-30 flex items-center gap-1.5 bg-slate-900/95 text-white border border-slate-700/80 rounded-xl shadow-lg px-2 py-1.5 text-xs backdrop-blur-sm"
+        >
+          {justCopiedFeedback && (
+            <span className="px-1.5 py-0.5 rounded-md bg-emerald-600/90 text-white font-semibold inline-flex items-center gap-1">
+              <Check className="w-3 h-3" />
+              Copied
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => pasteCopiedElement()}
+            className="px-2 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold inline-flex items-center gap-1.5 transition-colors"
+            title={`Paste ${getElementKindLabel(copiedEntry.element)} (Ctrl+V)`}
+          >
+            <ClipboardPaste className="w-3.5 h-3.5" />
+            Paste {getElementKindLabel(copiedEntry.element)}
+          </button>
+          <button
+            type="button"
+            onClick={clearCopiedElement}
+            className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+            title="Clear clipboard"
+            aria-label="Clear clipboard"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Right-Click Canvas Context Menu */}
+      {!readOnly && contextMenu && (() => {
+        const targetEl = contextMenu.targetElId
+          ? slide.elements.find((item) => item.id === contextMenu.targetElId) ?? null
+          : null;
+        return (
+          <div
+            style={{ left: contextMenu.screenX, top: contextMenu.screenY }}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="absolute z-40 w-48 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl py-1.5 text-xs text-slate-700 dark:text-slate-200"
+          >
+            {targetEl && (
+              <>
+                {targetEl.kind === 'text' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectElement(targetEl.id);
+                      setEditingTextId(targetEl.id);
+                      setContextMenu(null);
+                    }}
+                    className="w-full px-3 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 font-medium"
+                  >
+                    <Pencil className="w-3.5 h-3.5 text-slate-500" />
+                    Edit Text
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    copyElementById(targetEl.id);
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between gap-2 font-medium"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Copy className="w-3.5 h-3.5 text-slate-500" />
+                    Copy {getElementKindLabel(targetEl)}
+                  </span>
+                  <span className="text-[10px] text-slate-400">Ctrl+C</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    duplicateElementById(targetEl.id);
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between gap-2 font-medium"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <CopyPlus className="w-3.5 h-3.5 text-slate-500" />
+                    Duplicate
+                  </span>
+                  <span className="text-[10px] text-slate-400">Ctrl+D</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    updateElement(targetEl.id, { locked: !targetEl.locked });
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 font-medium"
+                >
+                  {targetEl.locked ? (
+                    <>
+                      <Unlock className="w-3.5 h-3.5 text-slate-500" />
+                      Unlock
+                    </>
+                  ) : (
+                    <>
+                      <Lock className="w-3.5 h-3.5 text-slate-500" />
+                      Lock Position
+                    </>
+                  )}
+                </button>
+                {!targetEl.locked && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      deleteElement(targetEl.id);
+                      setContextMenu(null);
+                    }}
+                    className="w-full px-3 py-1.5 text-left hover:bg-red-50 dark:hover:bg-red-950/60 text-red-600 dark:text-red-400 flex items-center gap-2 font-medium"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Delete
+                  </button>
+                )}
+              </>
+            )}
+            {copiedEntry && (
+              <>
+                {targetEl && <div className="my-1 border-t border-slate-200 dark:border-slate-700" />}
+                <button
+                  type="button"
+                  onClick={() => {
+                    pasteCopiedElement({ x: contextMenu.worldX, y: contextMenu.worldY });
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-blue-50 dark:hover:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-between gap-2 font-semibold"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <ClipboardPaste className="w-3.5 h-3.5" />
+                    Paste {getElementKindLabel(copiedEntry.element)} Here
+                  </span>
+                  <span className="text-[10px] opacity-70">Ctrl+V</span>
+                </button>
+              </>
+            )}
+            {!targetEl && !copiedEntry && (
+              <div className="px-3 py-1.5 text-slate-400 italic">
+                Select an object or text box to copy
+              </div>
+            )}
+          </div>
+        );
+      })()}
     </div>
   );
 }
@@ -3197,45 +3928,6 @@ function drawPageGrid(
       ctx.lineTo(cx + Math.cos(rad) * 900, cy + Math.sin(rad) * 900);
       ctx.stroke();
     }
-  }
-  ctx.restore();
-}
-
-function drawSingleStroke(ctx: CanvasRenderingContext2D, stroke: Stroke) {
-  if (stroke.points.length < 2) return;
-  ctx.save();
-  ctx.globalAlpha = stroke.opacity;
-  ctx.strokeStyle = stroke.color;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-
-  if (stroke.penType === 'chalk') {
-    ctx.setLineDash([1.5, 2.5]);
-  }
-
-  if (stroke.penType === 'calligraphy') {
-    for (let i = 1; i < stroke.points.length; i++) {
-      const prev = stroke.points[i - 1];
-      const curr = stroke.points[i];
-      const pressure = curr.p || 0.5;
-      ctx.lineWidth = Math.max(1.5, stroke.width * (0.5 + pressure * 1.1));
-      ctx.beginPath();
-      ctx.moveTo(prev.x, prev.y);
-      ctx.lineTo(curr.x, curr.y);
-      ctx.stroke();
-    }
-  } else {
-    ctx.lineWidth = stroke.width;
-    ctx.beginPath();
-    ctx.moveTo(stroke.points[0].x, stroke.points[0].y);
-    for (let i = 1; i < stroke.points.length - 1; i++) {
-      const midX = (stroke.points[i].x + stroke.points[i + 1].x) / 2;
-      const midY = (stroke.points[i].y + stroke.points[i + 1].y) / 2;
-      ctx.quadraticCurveTo(stroke.points[i].x, stroke.points[i].y, midX, midY);
-    }
-    const last = stroke.points[stroke.points.length - 1];
-    ctx.lineTo(last.x, last.y);
-    ctx.stroke();
   }
   ctx.restore();
 }
