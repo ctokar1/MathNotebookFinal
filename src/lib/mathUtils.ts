@@ -694,3 +694,379 @@ export function splitStrokeByEraser(
   return { changed: true, strokes: out };
 }
 
+export function resolveShapeFill(
+  fillColor: string,
+  fillOpacity: number | undefined,
+  isDarkBoard = false,
+): { color: string; opacity: number; hex: string } {
+  if (!fillColor || fillColor === 'transparent') {
+    return { color: 'transparent', opacity: 0, hex: '#155DFC' };
+  }
+  const rgbaMatch = fillColor.match(
+    /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)$/i,
+  );
+  if (rgbaMatch) {
+    const r = Math.max(0, Math.min(255, Number(rgbaMatch[1])));
+    const g = Math.max(0, Math.min(255, Number(rgbaMatch[2])));
+    const b = Math.max(0, Math.min(255, Number(rgbaMatch[3])));
+    const baseAlpha = rgbaMatch[4] !== undefined ? Number(rgbaMatch[4]) : 1;
+    const toHex = (n: number) => n.toString(16).padStart(2, '0');
+    const hex = `#${toHex(r)}${toHex(g)}${toHex(b)}`.toUpperCase();
+    const opacity =
+      fillOpacity !== undefined
+        ? Math.max(0, Math.min(1, fillOpacity))
+        : Math.max(0, Math.min(1, baseAlpha));
+    return { color: `rgb(${r}, ${g}, ${b})`, opacity, hex };
+  }
+  const adapted =
+    isDarkBoard && fillColor.toUpperCase() === '#FFFFFF' ? '#1E293B' : fillColor;
+  const opacity = fillOpacity !== undefined ? Math.max(0, Math.min(1, fillOpacity)) : 1;
+  return {
+    color: adapted,
+    opacity,
+    hex: fillColor.startsWith('#') ? fillColor.toUpperCase() : '#155DFC',
+  };
+}
+
+export interface AxisTick {
+  index: number;
+  pos: number;
+  value: number;
+  label: string;
+  showLabel: boolean;
+}
+
+export interface AxesGeometry {
+  cx: number;
+  cy: number;
+  tickSpacing: number;
+  validStep: number;
+  xTicks: AxisTick[];
+  yTicks: AxisTick[];
+}
+
+export function formatAxisTick(val: number): string {
+  if (Math.abs(val) < 1e-9) return '0';
+  const rounded = Number(val.toPrecision(6));
+  return String(rounded);
+}
+
+export function computeAxesGeometry(
+  w: number,
+  h: number,
+  step = 1,
+): AxesGeometry {
+  const cx = w / 2;
+  const cy = h / 2;
+  const validStep =
+    typeof step === 'number' && Number.isFinite(step) && step > 0 ? step : 1;
+
+  if (w < 48 || h < 48) {
+    return { cx, cy, tickSpacing: 0, validStep, xTicks: [], yTicks: [] };
+  }
+
+  const tickSpacing = Math.min(34, Math.max(22, Math.min(w, h) / 8));
+  const maxCountX = Math.max(1, Math.floor((cx - 16) / tickSpacing));
+  const maxCountY = Math.max(1, Math.floor((cy - 16) / tickSpacing));
+
+  const sampleLen = formatAxisTick(-maxCountX * validStep).length;
+  const labelEveryX = sampleLen >= 4 && tickSpacing < 34 ? 2 : sampleLen >= 6 ? 2 : 1;
+
+  const xTicks: AxisTick[] = [];
+  for (let i = -maxCountX; i <= maxCountX; i++) {
+    if (i === 0) continue;
+    const value = i * validStep;
+    xTicks.push({
+      index: i,
+      pos: cx + i * tickSpacing,
+      value,
+      label: formatAxisTick(value),
+      showLabel: Math.abs(i) % labelEveryX === 0,
+    });
+  }
+
+  const yTicks: AxisTick[] = [];
+  for (let j = -maxCountY; j <= maxCountY; j++) {
+    if (j === 0) continue;
+    const value = j * validStep;
+    yTicks.push({
+      index: j,
+      pos: cy - j * tickSpacing,
+      value,
+      label: formatAxisTick(value),
+      showLabel: true,
+    });
+  }
+
+  return { cx, cy, tickSpacing, validStep, xTicks, yTicks };
+}
+
+export function computeQuadrant1Geometry(
+  w: number,
+  h: number,
+  step = 1,
+): {
+  ox: number;
+  oy: number;
+  tickSpacing: number;
+  validStep: number;
+  xTicks: AxisTick[];
+  yTicks: AxisTick[];
+} {
+  const ox = Math.min(28, w * 0.22);
+  const oy = h - Math.min(26, h * 0.2);
+  const validStep =
+    typeof step === 'number' && Number.isFinite(step) && step > 0 ? step : 1;
+
+  if (w < 54 || h < 54) {
+    return { ox, oy, tickSpacing: 0, validStep, xTicks: [], yTicks: [] };
+  }
+
+  const availX = Math.max(1, w - ox - 16);
+  const availY = Math.max(1, oy - 16);
+  const tickSpacing = Math.min(36, Math.max(22, Math.min(availX, availY) / 6));
+  const maxCountX = Math.max(1, Math.floor(availX / tickSpacing));
+  const maxCountY = Math.max(1, Math.floor(availY / tickSpacing));
+
+  const sampleLen = formatAxisTick(maxCountX * validStep).length;
+  const labelEveryX = sampleLen >= 4 && tickSpacing < 34 ? 2 : 1;
+
+  const xTicks: AxisTick[] = [];
+  for (let i = 1; i <= maxCountX; i++) {
+    const value = i * validStep;
+    xTicks.push({
+      index: i,
+      pos: ox + i * tickSpacing,
+      value,
+      label: formatAxisTick(value),
+      showLabel: i % labelEveryX === 0,
+    });
+  }
+
+  const yTicks: AxisTick[] = [];
+  for (let j = 1; j <= maxCountY; j++) {
+    const value = j * validStep;
+    yTicks.push({
+      index: j,
+      pos: oy - j * tickSpacing,
+      value,
+      label: formatAxisTick(value),
+      showLabel: true,
+    });
+  }
+
+  return { ox, oy, tickSpacing, validStep, xTicks, yTicks };
+}
+
+export function computeNumberLineGeometry(
+  w: number,
+  h: number,
+  step = 1,
+): {
+  cy: number;
+  cx: number;
+  tickSpacing: number;
+  validStep: number;
+  ticks: AxisTick[];
+} {
+  const cx = w / 2;
+  const cy = h / 2;
+  const validStep =
+    typeof step === 'number' && Number.isFinite(step) && step > 0 ? step : 1;
+
+  if (w < 56) {
+    return { cy, cx, tickSpacing: 0, validStep, ticks: [] };
+  }
+
+  const tickSpacing = Math.min(38, Math.max(22, w / 11));
+  const maxCount = Math.max(1, Math.floor((cx - 18) / tickSpacing));
+  const sampleLen = formatAxisTick(-maxCount * validStep).length;
+  const labelEvery = sampleLen >= 4 && tickSpacing < 34 ? 2 : 1;
+
+  const ticks: AxisTick[] = [];
+  for (let i = -maxCount; i <= maxCount; i++) {
+    const value = i * validStep;
+    ticks.push({
+      index: i,
+      pos: cx + i * tickSpacing,
+      value,
+      label: formatAxisTick(value),
+      showLabel: i === 0 || Math.abs(i) % labelEvery === 0,
+    });
+  }
+
+  return { cy, cx, tickSpacing, validStep, ticks };
+}
+
+export function getRegularPolygonVertices(
+  sides: number,
+  w: number,
+  h: number,
+  startAngleRad = -Math.PI / 2,
+): { x: number; y: number }[] {
+  const rx = w / 2;
+  const ry = h / 2;
+  const pts: { x: number; y: number }[] = [];
+  for (let i = 0; i < sides; i++) {
+    const angle = startAngleRad + (i * 2 * Math.PI) / sides;
+    pts.push({
+      x: rx + rx * Math.cos(angle),
+      y: ry + ry * Math.sin(angle),
+    });
+  }
+  return pts;
+}
+
+export function getStarVertices(
+  pointsCount: number,
+  w: number,
+  h: number,
+  innerRatio = 0.42,
+): { x: number; y: number }[] {
+  const rx = w / 2;
+  const ry = h / 2;
+  const pts: { x: number; y: number }[] = [];
+  const total = pointsCount * 2;
+  for (let i = 0; i < total; i++) {
+    const angle = -Math.PI / 2 + (i * Math.PI) / pointsCount;
+    const r = i % 2 === 0 ? 1 : innerRatio;
+    pts.push({
+      x: rx + rx * r * Math.cos(angle),
+      y: ry + ry * r * Math.sin(angle),
+    });
+  }
+  return pts;
+}
+
+export function computeTransversalSegment(
+  w: number,
+  h: number,
+  angleDeg = 65,
+): { x1: number; y1: number; x2: number; y2: number } {
+  const deg = Math.max(15, Math.min(165, Number.isFinite(angleDeg) ? angleDeg : 65));
+  const rad = (deg * Math.PI) / 180;
+  const cx = w / 2;
+  const cy = h / 2;
+  const dx = Math.cos(rad);
+  const dy = -Math.sin(rad);
+
+  const minX = 4;
+  const maxX = Math.max(minX + 1, w - 4);
+  const minY = 4;
+  const maxY = Math.max(minY + 1, h - 4);
+
+  let tMin = -Infinity;
+  let tMax = Infinity;
+
+  if (Math.abs(dx) > 1e-6) {
+    const tx1 = (minX - cx) / dx;
+    const tx2 = (maxX - cx) / dx;
+    tMin = Math.max(tMin, Math.min(tx1, tx2));
+    tMax = Math.min(tMax, Math.max(tx1, tx2));
+  }
+  if (Math.abs(dy) > 1e-6) {
+    const ty1 = (minY - cy) / dy;
+    const ty2 = (maxY - cy) / dy;
+    tMin = Math.max(tMin, Math.min(ty1, ty2));
+    tMax = Math.min(tMax, Math.max(ty1, ty2));
+  }
+
+  if (!Number.isFinite(tMin) || !Number.isFinite(tMax) || tMin >= tMax) {
+    return { x1: cx, y1: maxY, x2: cx, y2: minY };
+  }
+
+  return {
+    x1: cx + tMin * dx,
+    y1: cy + tMin * dy,
+    x2: cx + tMax * dx,
+    y2: cy + tMax * dy,
+  };
+}
+
+export function computeAngleGeometry(
+  w: number,
+  h: number,
+  angleDeg = 45,
+): {
+  deg: number;
+  rad: number;
+  vx: number;
+  vy: number;
+  p1x: number;
+  p1y: number;
+  p2x: number;
+  p2y: number;
+  arcR: number;
+  arcStartX: number;
+  arcStartY: number;
+  arcEndX: number;
+  arcEndY: number;
+  largeArc: boolean;
+  isRightAngle: boolean;
+  labelX: number;
+  labelY: number;
+  labelText: string;
+} {
+  const deg = Math.max(1, Math.min(355, Number.isFinite(angleDeg) ? angleDeg : 45));
+  const rad = (deg * Math.PI) / 180;
+  const ux = Math.cos(rad);
+  const uy = -Math.sin(rad);
+
+  const minX = Math.min(0, 1, ux);
+  const maxX = Math.max(0, 1, ux);
+  const minY = Math.min(0, uy);
+  const maxY = Math.max(0, uy);
+
+  const padX = Math.min(18, w * 0.14);
+  const padY = Math.min(18, h * 0.16);
+  const spanX = Math.max(0.25, maxX - minX);
+  const spanY = Math.max(0.25, maxY - minY);
+  const L = Math.max(
+    16,
+    Math.min((w - padX * 2) / spanX, (h - padY * 2) / spanY),
+  );
+
+  const vx = (w - (minX + maxX) * L) / 2;
+  const vy = (h - (minY + maxY) * L) / 2;
+
+  const p1x = vx + L;
+  const p1y = vy;
+  const p2x = vx + L * ux;
+  const p2y = vy + L * uy;
+
+  const arcR = Math.max(12, Math.min(L * 0.36, 36));
+  const arcStartX = vx + arcR;
+  const arcStartY = vy;
+  const arcEndX = vx + arcR * ux;
+  const arcEndY = vy + arcR * uy;
+
+  const isRightAngle = Math.abs(deg - 90) < 0.01;
+  const bisector = rad / 2;
+  const labelDist = isRightAngle ? arcR * 1.45 + 12 : deg < 28 ? arcR + 22 : arcR + 16;
+  const labelX = vx + labelDist * Math.cos(bisector);
+  const labelY = vy - labelDist * Math.sin(bisector);
+  const labelText = `${Number.isInteger(deg) ? deg : Number(deg.toFixed(1))}°`;
+
+  return {
+    deg,
+    rad,
+    vx,
+    vy,
+    p1x,
+    p1y,
+    p2x,
+    p2y,
+    arcR,
+    arcStartX,
+    arcStartY,
+    arcEndX,
+    arcEndY,
+    largeArc: deg > 180,
+    isRightAngle,
+    labelX,
+    labelY,
+    labelText,
+  };
+}
+
+

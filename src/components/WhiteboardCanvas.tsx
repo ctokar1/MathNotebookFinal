@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowDownToLine,
@@ -35,17 +35,27 @@ import type {
   ToolMode,
 } from '../types/board';
 import {
+  computeAngleGeometry,
+  computeAxesGeometry,
+  computeNumberLineGeometry,
+  computeQuadrant1Geometry,
+  computeTransversalSegment,
   createId,
   detectClosedLoop,
   doesBoxOverlapPolygon,
   doesStrokeIntersectPolygon,
+  getRegularPolygonVertices,
+  getStarVertices,
   getStrokeBounds,
   getTextFontCss,
   isPointInPolygon,
   pointDistance,
   recognizeGeometricShape,
+  resolveShapeFill,
   splitStrokeByEraser,
 } from '../lib/mathUtils';
+import { drawShapeOnCanvas2D } from '../lib/shapeCanvasRenderer';
+import { getBoardToolCursor } from '../lib/toolCursors';
 import {
   drawSingleStroke,
   renderStrokesSeamless,
@@ -62,7 +72,13 @@ export const PAGE_WIDTH = 1280;
 export const DEFAULT_PAGE_HEIGHT = 720;
 
 export function isLineShapeKind(kind: ShapeKind): boolean {
-  return kind === 'line' || kind === 'arrow' || kind === 'double-arrow' || kind === 'dashed-line';
+  return (
+    kind === 'line' ||
+    kind === 'arrow' ||
+    kind === 'double-arrow' ||
+    kind === 'dashed-line' ||
+    kind === 'dotted-line'
+  );
 }
 
 interface WhiteboardCanvasProps {
@@ -73,6 +89,16 @@ interface WhiteboardCanvasProps {
   penSize: number;
   eraserSize: number;
   shapeKind: ShapeKind;
+  axesDefaultStep?: number;
+  axesDefaultShowGrid?: boolean;
+  defaultShowTransversal?: boolean;
+  defaultTransversalAngle?: number;
+  defaultAngleMeasure?: number;
+  defaultShowAngleMeasure?: boolean;
+  defaultGridRows?: number;
+  defaultGridCols?: number;
+  defaultFractionNum?: number;
+  defaultFractionDen?: number;
   gestureSettings: InputGestureSettings;
   readOnly?: boolean;
   onChangeSlide: (updater: (prev: Slide) => Slide, pushUndo?: boolean) => void;
@@ -451,6 +477,16 @@ export function WhiteboardCanvas({
   penSize,
   eraserSize,
   shapeKind,
+  axesDefaultStep = 1,
+  axesDefaultShowGrid = true,
+  defaultShowTransversal = false,
+  defaultTransversalAngle = 65,
+  defaultAngleMeasure = 45,
+  defaultShowAngleMeasure = true,
+  defaultGridRows = 3,
+  defaultGridCols = 3,
+  defaultFractionNum = 1,
+  defaultFractionDen = 4,
   gestureSettings,
   readOnly = false,
   onChangeSlide,
@@ -518,6 +554,7 @@ export function WhiteboardCanvas({
   const hasPushedTextUndoRef = useRef<string | null>(null);
   const cleanedEmptyTextIdsRef = useRef<Set<string>>(new Set());
   const [spacePressed, setSpacePressed] = useState(false);
+  const [isPanning, setIsPanning] = useState(false);
   const hasAutoFitRef = useRef(false);
   const [copiedEntry, setCopiedEntry] = useState<CopiedElementEntry | null>(() => sharedCopiedElement);
   const [justCopiedFeedback, setJustCopiedFeedback] = useState(false);
@@ -1015,6 +1052,19 @@ export function WhiteboardCanvas({
           d.y2 - d.y1,
           adaptColorForBoard(penColor, isDarkBoard),
           penSize,
+          isDarkBoard,
+          axesDefaultStep,
+          axesDefaultShowGrid,
+          {
+            showTransversal: defaultShowTransversal,
+            transversalAngle: defaultTransversalAngle,
+            angleMeasure: defaultAngleMeasure,
+            showAngleMeasure: defaultShowAngleMeasure,
+            gridRows: defaultGridRows,
+            gridCols: defaultGridCols,
+            fractionNum: defaultFractionNum,
+            fractionDen: defaultFractionDen,
+          },
         );
       }
 
@@ -1111,6 +1161,16 @@ export function WhiteboardCanvas({
     pageHeight,
     viewport,
     shapeKind,
+    axesDefaultStep,
+    axesDefaultShowGrid,
+    defaultShowTransversal,
+    defaultTransversalAngle,
+    defaultAngleMeasure,
+    defaultShowAngleMeasure,
+    defaultGridRows,
+    defaultGridCols,
+    defaultFractionNum,
+    defaultFractionDen,
     penColor,
     penSize,
     eraserSize,
@@ -1595,6 +1655,7 @@ export function WhiteboardCanvas({
     if (readOnly) {
       (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
       panDragRef.current = { startX: e.clientX, startY: e.clientY, origVp: { ...viewport } };
+      setIsPanning(true);
       return;
     }
 
@@ -1642,6 +1703,7 @@ export function WhiteboardCanvas({
       commitActiveThrow();
       (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
       panDragRef.current = { startX: e.clientX, startY: e.clientY, origVp: { ...viewport } };
+      setIsPanning(true);
       return;
     }
 
@@ -2232,6 +2294,7 @@ export function WhiteboardCanvas({
     if (touchPointsRef.current.size < 2) pinchStartRef.current = null;
     if (panDragRef.current) {
       panDragRef.current = null;
+      setIsPanning(false);
       return;
     }
 
@@ -2326,9 +2389,46 @@ export function WhiteboardCanvas({
                 fillColor: 'transparent',
                 strokeWidth: Math.max(2, penSize),
                 dashed: shapeKind === 'dashed-line',
-                lineStyle: shapeKind === 'dashed-line' ? 'dashed' : 'solid',
+                lineStyle:
+                  shapeKind === 'dotted-line'
+                    ? 'dotted'
+                    : shapeKind === 'dashed-line'
+                      ? 'dashed'
+                      : 'solid',
                 startArrow: shapeKind === 'double-arrow',
                 endArrow: shapeKind === 'arrow' || shapeKind === 'double-arrow',
+                ...(shapeKind === 'axes' ||
+                shapeKind === 'quadrant-1' ||
+                shapeKind === 'number-line'
+                  ? { axesStep: axesDefaultStep }
+                  : {}),
+                ...(shapeKind === 'axes' || shapeKind === 'quadrant-1'
+                  ? { axesShowGrid: axesDefaultShowGrid }
+                  : {}),
+                ...(shapeKind === 'parallel-lines'
+                  ? {
+                      showTransversal: defaultShowTransversal,
+                      transversalAngle: defaultTransversalAngle,
+                    }
+                  : {}),
+                ...(shapeKind === 'angle-acute'
+                  ? {
+                      angleMeasure: defaultAngleMeasure,
+                      showAngleMeasure: defaultShowAngleMeasure,
+                    }
+                  : {}),
+                ...(shapeKind === 'grid-box'
+                  ? {
+                      gridRows: defaultGridRows,
+                      gridCols: defaultGridCols,
+                    }
+                  : {}),
+                ...(shapeKind === 'fraction-bar'
+                  ? {
+                      fractionNum: defaultFractionNum,
+                      fractionDen: defaultFractionDen,
+                    }
+                  : {}),
               },
             ],
           }),
@@ -2557,6 +2657,19 @@ export function WhiteboardCanvas({
   };
 
   const curtain = slide.curtain;
+  const boardCursor = useMemo(
+    () =>
+      getBoardToolCursor({
+        toolMode,
+        penType,
+        penColor: adaptColorForBoard(penColor, isDarkBoard),
+        isDarkBoard,
+        isPanning,
+        spacePressed,
+        readOnly,
+      }),
+    [toolMode, penType, penColor, isDarkBoard, isPanning, spacePressed, readOnly],
+  );
 
   return (
     <div
@@ -2571,17 +2684,8 @@ export function WhiteboardCanvas({
         if (toolMode === 'eraser') redrawCanvas();
       }}
       onWheel={handleWheel}
-      className={`board-surface relative w-full h-full overflow-hidden touch-none select-none ${
-        spacePressed || toolMode === 'pan'
-          ? 'cursor-grab active:cursor-grabbing'
-          : toolMode === 'pen' || toolMode === 'shape'
-            ? 'cursor-crosshair'
-            : toolMode === 'text'
-              ? 'cursor-text'
-              : toolMode === 'eraser'
-                ? 'cursor-none'
-                : 'cursor-default'
-      }`}
+      style={{ cursor: boardCursor }}
+      className="board-surface relative w-full h-full overflow-hidden touch-none select-none"
     >
       {/* Layer 1: Bounded Page Sheet & Math Grid Canvas */}
       <canvas ref={bgCanvasRef} className="absolute inset-0 w-full h-full pointer-events-none" />
@@ -3826,8 +3930,9 @@ function ShapeSvg({
   isDarkBoard?: boolean;
 }) {
   const strokeCol = adaptColorForBoard(shape.strokeColor, isDarkBoard);
-  const fillCol =
-    isDarkBoard && shape.fillColor.toUpperCase() === '#FFFFFF' ? '#1E293B' : shape.fillColor;
+  const resolvedFill = resolveShapeFill(shape.fillColor, shape.fillOpacity, isDarkBoard);
+  const fillCol = resolvedFill.color;
+  const fillOp = resolvedFill.opacity;
   const isLine = isLineShapeKind(shape.shapeKind);
   const dash =
     shape.lineStyle === 'dotted'
@@ -3903,6 +4008,21 @@ function ShapeSvg({
           height={h}
           rx={4}
           fill={fillCol}
+          fillOpacity={fillOp}
+          stroke={strokeCol}
+          strokeWidth={shape.strokeWidth}
+          strokeDasharray={dash}
+        />
+      )}
+      {shape.shapeKind === 'rounded-rect' && (
+        <rect
+          x={0}
+          y={0}
+          width={w}
+          height={h}
+          rx={Math.min(24, Math.min(w, h) * 0.28)}
+          fill={fillCol}
+          fillOpacity={fillOp}
           stroke={strokeCol}
           strokeWidth={shape.strokeWidth}
           strokeDasharray={dash}
@@ -3915,15 +4035,28 @@ function ShapeSvg({
           rx={w / 2}
           ry={h / 2}
           fill={fillCol}
+          fillOpacity={fillOp}
           stroke={strokeCol}
           strokeWidth={shape.strokeWidth}
           strokeDasharray={dash}
+        />
+      )}
+      {shape.shapeKind === 'semicircle' && (
+        <path
+          d={`M 0,${h} A ${w / 2} ${h} 0 0 1 ${w},${h} Z`}
+          fill={fillCol}
+          fillOpacity={fillOp}
+          stroke={strokeCol}
+          strokeWidth={shape.strokeWidth}
+          strokeDasharray={dash}
+          strokeLinejoin="round"
         />
       )}
       {shape.shapeKind === 'triangle' && (
         <polygon
           points={`${w / 2},0 0,${h} ${w},${h}`}
           fill={fillCol}
+          fillOpacity={fillOp}
           stroke={strokeCol}
           strokeWidth={shape.strokeWidth}
           strokeDasharray={dash}
@@ -3935,23 +4068,41 @@ function ShapeSvg({
           <polygon
             points={`0,0 0,${h} ${w},${h}`}
             fill={fillCol}
+            fillOpacity={fillOp}
             stroke={strokeCol}
             strokeWidth={shape.strokeWidth}
             strokeDasharray={dash}
             strokeLinejoin="round"
           />
-          <polyline
-            points={`0,${h - 14} 14,${h - 14} 14,${h}`}
-            fill="none"
-            stroke={strokeCol}
-            strokeWidth={Math.max(1.5, shape.strokeWidth * 0.7)}
-          />
+          {(() => {
+            const m = Math.min(14, w * 0.25, h * 0.25);
+            return (
+              <polyline
+                points={`0,${h - m} ${m},${h - m} ${m},${h}`}
+                fill="none"
+                stroke={strokeCol}
+                strokeWidth={Math.max(1.5, shape.strokeWidth * 0.7)}
+              />
+            );
+          })()}
         </g>
+      )}
+      {shape.shapeKind === 'diamond' && (
+        <polygon
+          points={`${w / 2},0 ${w},${h / 2} ${w / 2},${h} 0,${h / 2}`}
+          fill={fillCol}
+          fillOpacity={fillOp}
+          stroke={strokeCol}
+          strokeWidth={shape.strokeWidth}
+          strokeDasharray={dash}
+          strokeLinejoin="round"
+        />
       )}
       {shape.shapeKind === 'parallelogram' && (
         <polygon
           points={`${w * 0.22},0 ${w},0 ${w * 0.78},${h} 0,${h}`}
           fill={fillCol}
+          fillOpacity={fillOp}
           stroke={strokeCol}
           strokeWidth={shape.strokeWidth}
           strokeDasharray={dash}
@@ -3962,18 +4113,914 @@ function ShapeSvg({
         <polygon
           points={`${w * 0.2},0 ${w * 0.8},0 ${w},${h} 0,${h}`}
           fill={fillCol}
+          fillOpacity={fillOp}
           stroke={strokeCol}
           strokeWidth={shape.strokeWidth}
           strokeDasharray={dash}
           strokeLinejoin="round"
         />
       )}
-      {shape.shapeKind === 'axes' && (
-        <g stroke={strokeCol} strokeWidth={shape.strokeWidth} strokeDasharray={dash}>
-          <line x1={0} y1={h / 2} x2={w} y2={h / 2} />
-          <line x1={w / 2} y1={0} x2={w / 2} y2={h} />
+      {shape.shapeKind === 'pentagon' && (
+        <polygon
+          points={getRegularPolygonVertices(5, w, h)
+            .map((p) => `${p.x},${p.y}`)
+            .join(' ')}
+          fill={fillCol}
+          fillOpacity={fillOp}
+          stroke={strokeCol}
+          strokeWidth={shape.strokeWidth}
+          strokeDasharray={dash}
+          strokeLinejoin="round"
+        />
+      )}
+      {shape.shapeKind === 'hexagon' && (
+        <polygon
+          points={getRegularPolygonVertices(6, w, h)
+            .map((p) => `${p.x},${p.y}`)
+            .join(' ')}
+          fill={fillCol}
+          fillOpacity={fillOp}
+          stroke={strokeCol}
+          strokeWidth={shape.strokeWidth}
+          strokeDasharray={dash}
+          strokeLinejoin="round"
+        />
+      )}
+      {shape.shapeKind === 'octagon' && (
+        <polygon
+          points={getRegularPolygonVertices(8, w, h, Math.PI / 8)
+            .map((p) => `${p.x},${p.y}`)
+            .join(' ')}
+          fill={fillCol}
+          fillOpacity={fillOp}
+          stroke={strokeCol}
+          strokeWidth={shape.strokeWidth}
+          strokeDasharray={dash}
+          strokeLinejoin="round"
+        />
+      )}
+      {shape.shapeKind === 'star' && (
+        <polygon
+          points={getStarVertices(5, w, h, 0.42)
+            .map((p) => `${p.x},${p.y}`)
+            .join(' ')}
+          fill={fillCol}
+          fillOpacity={fillOp}
+          stroke={strokeCol}
+          strokeWidth={shape.strokeWidth}
+          strokeDasharray={dash}
+          strokeLinejoin="round"
+        />
+      )}
+      {shape.shapeKind === 'cross-plus' && (() => {
+        const a = w / 3;
+        const b = h / 3;
+        const pts = `${a},0 ${2 * a},0 ${2 * a},${b} ${w},${b} ${w},${2 * b} ${2 * a},${2 * b} ${2 * a},${h} ${a},${h} ${a},${2 * b} 0,${2 * b} 0,${b} ${a},${b}`;
+        return (
+          <polygon
+            points={pts}
+            fill={fillCol}
+            fillOpacity={fillOp}
+            stroke={strokeCol}
+            strokeWidth={shape.strokeWidth}
+            strokeDasharray={dash}
+            strokeLinejoin="round"
+          />
+        );
+      })()}
+      {shape.shapeKind === 'speech-bubble' && (() => {
+        const bodyH = h * 0.78;
+        const r = Math.min(14, Math.min(w, bodyH) * 0.25);
+        const d = [
+          `M ${r},0`,
+          `L ${w - r},0`,
+          `Q ${w},0 ${w},${r}`,
+          `L ${w},${bodyH - r}`,
+          `Q ${w},${bodyH} ${w - r},${bodyH}`,
+          `L ${w * 0.36},${bodyH}`,
+          `L ${w * 0.18},${h}`,
+          `L ${w * 0.22},${bodyH}`,
+          `L ${r},${bodyH}`,
+          `Q 0,${bodyH} 0,${bodyH - r}`,
+          `L 0,${r}`,
+          `Q 0,0 ${r},0`,
+          'Z',
+        ].join(' ');
+        return (
+          <path
+            d={d}
+            fill={fillCol}
+            fillOpacity={fillOp}
+            stroke={strokeCol}
+            strokeWidth={shape.strokeWidth}
+            strokeDasharray={dash}
+            strokeLinejoin="round"
+          />
+        );
+      })()}
+      {shape.shapeKind === 'brace-left' && (() => {
+        const mx = w * 0.55;
+        const r = Math.min(14, w * 0.35, h * 0.18);
+        const d = [
+          `M ${w},2`,
+          `Q ${mx},2 ${mx},${r + 2}`,
+          `L ${mx},${h / 2 - r}`,
+          `Q ${mx},${h / 2} 2,${h / 2}`,
+          `Q ${mx},${h / 2} ${mx},${h / 2 + r}`,
+          `L ${mx},${h - r - 2}`,
+          `Q ${mx},${h - 2} ${w},${h - 2}`,
+        ].join(' ');
+        return (
+          <path
+            d={d}
+            fill="none"
+            stroke={strokeCol}
+            strokeWidth={shape.strokeWidth}
+            strokeDasharray={dash}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        );
+      })()}
+      {shape.shapeKind === 'grid-box' && (() => {
+        const rows = Math.max(1, Math.min(12, Math.round(shape.gridRows ?? 3)));
+        const cols = Math.max(1, Math.min(12, Math.round(shape.gridCols ?? 3)));
+        return (
+          <g
+            stroke={strokeCol}
+            strokeWidth={shape.strokeWidth}
+            strokeDasharray={dash}
+          >
+            <rect
+              x={0}
+              y={0}
+              width={w}
+              height={h}
+              fill={fillCol}
+              fillOpacity={fillOp}
+            />
+            {Array.from({ length: cols - 1 }, (_, idx) => {
+              const xPos = (w * (idx + 1)) / cols;
+              return <line key={`gc-${idx}`} x1={xPos} y1={0} x2={xPos} y2={h} />;
+            })}
+            {Array.from({ length: rows - 1 }, (_, idx) => {
+              const yPos = (h * (idx + 1)) / rows;
+              return <line key={`gr-${idx}`} x1={0} y1={yPos} x2={w} y2={yPos} />;
+            })}
+          </g>
+        );
+      })()}
+      {shape.shapeKind === 'fraction-bar' && (() => {
+        const den = Math.max(1, Math.min(16, Math.round(shape.fractionDen ?? 4)));
+        const num = Math.max(0, Math.min(den, Math.round(shape.fractionNum ?? 1)));
+        const hasCustomFill = fillOp > 0 && fillCol !== 'transparent';
+        const shadedFill = hasCustomFill ? fillCol : strokeCol;
+        const shadedOpacity = hasCustomFill ? fillOp : 0.26;
+        return (
+          <g
+            stroke={strokeCol}
+            strokeWidth={shape.strokeWidth}
+            strokeDasharray={dash}
+          >
+            {num > 0 && (
+              <rect
+                x={0}
+                y={0}
+                width={(w * num) / den}
+                height={h}
+                fill={shadedFill}
+                fillOpacity={shadedOpacity}
+                stroke="none"
+              />
+            )}
+            <rect x={0} y={0} width={w} height={h} fill="none" />
+            {Array.from({ length: den - 1 }, (_, idx) => {
+              const xPos = (w * (idx + 1)) / den;
+              return <line key={`fb-${idx}`} x1={xPos} y1={0} x2={xPos} y2={h} />;
+            })}
+          </g>
+        );
+      })()}
+      {shape.shapeKind === 'perpendicular' && (() => {
+        const baseY = h - 4;
+        const cx = w / 2;
+        const sq = Math.min(14, w * 0.2, h * 0.25);
+        return (
+          <g fill="none" stroke={strokeCol} strokeLinecap="round">
+            <line
+              x1={0}
+              y1={baseY}
+              x2={w}
+              y2={baseY}
+              strokeWidth={shape.strokeWidth}
+              strokeDasharray={dash}
+            />
+            <line
+              x1={cx}
+              y1={4}
+              x2={cx}
+              y2={baseY}
+              strokeWidth={shape.strokeWidth}
+              strokeDasharray={dash}
+            />
+            <polyline
+              points={`${cx},${baseY - sq} ${cx + sq},${baseY - sq} ${cx + sq},${baseY}`}
+              strokeWidth={Math.max(1.5, shape.strokeWidth * 0.7)}
+            />
+          </g>
+        );
+      })()}
+      {shape.shapeKind === 'parallel-lines' && (() => {
+        const y1 = h * 0.28;
+        const y2 = h * 0.72;
+        const showTrans = shape.showTransversal ?? false;
+        const transAngle = shape.transversalAngle ?? 65;
+        const mx = showTrans ? w * 0.16 : w / 2;
+        const seg = showTrans ? computeTransversalSegment(w, h, transAngle) : null;
+        const headLen = Math.max(7, Math.min(11, shape.strokeWidth * 2.4 + 2));
+        const ang = seg ? Math.atan2(seg.y2 - seg.y1, seg.x2 - seg.x1) : 0;
+        const rev = ang + Math.PI;
+        return (
+          <g fill="none" stroke={strokeCol} strokeLinecap="round">
+            <line
+              x1={0}
+              y1={y1}
+              x2={w}
+              y2={y1}
+              strokeWidth={shape.strokeWidth}
+              strokeDasharray={dash}
+            />
+            <line
+              x1={0}
+              y1={y2}
+              x2={w}
+              y2={y2}
+              strokeWidth={shape.strokeWidth}
+              strokeDasharray={dash}
+            />
+            <polyline
+              points={`${mx - 6},${y1 - 5} ${mx + 2},${y1} ${mx - 6},${y1 + 5}`}
+              strokeWidth={Math.max(1.5, shape.strokeWidth * 0.75)}
+              strokeLinejoin="round"
+            />
+            <polyline
+              points={`${mx - 6},${y2 - 5} ${mx + 2},${y2} ${mx - 6},${y2 + 5}`}
+              strokeWidth={Math.max(1.5, shape.strokeWidth * 0.75)}
+              strokeLinejoin="round"
+            />
+            {seg && (
+              <g>
+                <line
+                  x1={seg.x1}
+                  y1={seg.y1}
+                  x2={seg.x2}
+                  y2={seg.y2}
+                  strokeWidth={shape.strokeWidth}
+                  strokeDasharray={dash}
+                />
+                <polygon
+                  points={`${seg.x2},${seg.y2} ${seg.x2 - headLen * Math.cos(ang - Math.PI / 6)},${seg.y2 - headLen * Math.sin(ang - Math.PI / 6)} ${seg.x2 - headLen * Math.cos(ang + Math.PI / 6)},${seg.y2 - headLen * Math.sin(ang + Math.PI / 6)}`}
+                  fill={strokeCol}
+                  stroke="none"
+                />
+                <polygon
+                  points={`${seg.x1},${seg.y1} ${seg.x1 - headLen * Math.cos(rev - Math.PI / 6)},${seg.y1 - headLen * Math.sin(rev - Math.PI / 6)} ${seg.x1 - headLen * Math.cos(rev + Math.PI / 6)},${seg.y1 - headLen * Math.sin(rev + Math.PI / 6)}`}
+                  fill={strokeCol}
+                  stroke="none"
+                />
+              </g>
+            )}
+          </g>
+        );
+      })()}
+      {shape.shapeKind === 'angle-acute' && (() => {
+        const g = computeAngleGeometry(w, h, shape.angleMeasure ?? 45);
+        const showLabel = shape.showAngleMeasure ?? true;
+        const labelColor = isDarkBoard ? '#E2E8F0' : '#1E293B';
+        const sq = Math.min(16, g.arcR);
+        return (
+          <g fill="none" stroke={strokeCol} strokeWidth={shape.strokeWidth} strokeLinecap="round">
+            <polyline
+              points={`${g.p2x},${g.p2y} ${g.vx},${g.vy} ${g.p1x},${g.p1y}`}
+              strokeDasharray={dash}
+              strokeLinejoin="round"
+            />
+            {g.isRightAngle ? (
+              <polyline
+                points={`${g.vx},${g.vy - sq} ${g.vx + sq},${g.vy - sq} ${g.vx + sq},${g.vy}`}
+                strokeWidth={Math.max(1.5, shape.strokeWidth * 0.75)}
+              />
+            ) : (
+              <path
+                d={`M ${g.arcStartX},${g.arcStartY} A ${g.arcR} ${g.arcR} 0 ${g.largeArc ? 1 : 0} 0 ${g.arcEndX},${g.arcEndY}`}
+              />
+            )}
+            {showLabel && w >= 48 && h >= 40 && (
+              <text
+                x={g.labelX}
+                y={g.labelY}
+                textAnchor="middle"
+                dominantBaseline="central"
+                fontSize={12}
+                fontWeight={600}
+                fill={labelColor}
+                stroke="none"
+                className="font-mono-math select-none"
+              >
+                {g.labelText}
+              </text>
+            )}
+          </g>
+        );
+      })()}
+      {shape.shapeKind === 'venn-2' && (() => {
+        const r = Math.min(w * 0.33, h * 0.48);
+        const ry = Math.min(r, h / 2);
+        const cy = h / 2;
+        return (
+          <g>
+            <ellipse
+              cx={w * 0.35}
+              cy={cy}
+              rx={r}
+              ry={ry}
+              fill={fillCol}
+              fillOpacity={fillOp}
+              stroke={strokeCol}
+              strokeWidth={shape.strokeWidth}
+              strokeDasharray={dash}
+            />
+            <ellipse
+              cx={w * 0.65}
+              cy={cy}
+              rx={r}
+              ry={ry}
+              fill={fillCol}
+              fillOpacity={fillOp}
+              stroke={strokeCol}
+              strokeWidth={shape.strokeWidth}
+              strokeDasharray={dash}
+            />
+          </g>
+        );
+      })()}
+      {shape.shapeKind === 'parabola' && (
+        <g fill="none" stroke={strokeCol} strokeLinecap="round">
+          <line
+            x1={w / 2}
+            y1={0}
+            x2={w / 2}
+            y2={h}
+            strokeWidth={Math.max(1.2, shape.strokeWidth * 0.6)}
+            strokeDasharray="4 4"
+            opacity={0.55}
+          />
+          <path
+            d={`M 4,4 Q ${w / 2},${h * 1.92} ${w - 4},4`}
+            strokeWidth={shape.strokeWidth}
+            strokeDasharray={dash}
+          />
         </g>
       )}
+      {shape.shapeKind === 'abs-v' && (
+        <polyline
+          points={`4,4 ${w / 2},${h - 4} ${w - 4},4`}
+          fill="none"
+          stroke={strokeCol}
+          strokeWidth={shape.strokeWidth}
+          strokeDasharray={dash}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      )}
+      {shape.shapeKind === 'sine-wave' && (() => {
+        const cy = h / 2;
+        const amp = h * 0.42;
+        const steps = 40;
+        const pts: string[] = [];
+        for (let i = 0; i <= steps; i++) {
+          const t = i / steps;
+          pts.push(`${t * w},${cy - Math.sin(t * Math.PI * 2) * amp}`);
+        }
+        return (
+          <g fill="none" stroke={strokeCol} strokeLinecap="round">
+            <line
+              x1={0}
+              y1={cy}
+              x2={w}
+              y2={cy}
+              strokeWidth={Math.max(1.2, shape.strokeWidth * 0.6)}
+              strokeDasharray="4 4"
+              opacity={0.45}
+            />
+            <polyline
+              points={pts.join(' ')}
+              strokeWidth={shape.strokeWidth}
+              strokeDasharray={dash}
+              strokeLinejoin="round"
+            />
+          </g>
+        );
+      })()}
+      {shape.shapeKind === 'cos-wave' && (() => {
+        const cy = h / 2;
+        const amp = h * 0.42;
+        const steps = 40;
+        const pts: string[] = [];
+        for (let i = 0; i <= steps; i++) {
+          const t = i / steps;
+          pts.push(`${t * w},${cy - Math.cos(t * Math.PI * 2) * amp}`);
+        }
+        return (
+          <g fill="none" stroke={strokeCol} strokeLinecap="round">
+            <line
+              x1={0}
+              y1={cy}
+              x2={w}
+              y2={cy}
+              strokeWidth={Math.max(1.2, shape.strokeWidth * 0.6)}
+              strokeDasharray="4 4"
+              opacity={0.45}
+            />
+            <polyline
+              points={pts.join(' ')}
+              strokeWidth={shape.strokeWidth}
+              strokeDasharray={dash}
+              strokeLinejoin="round"
+            />
+          </g>
+        );
+      })()}
+      {shape.shapeKind === 'cube' && (() => {
+        const dx = w * 0.24;
+        const dy = h * 0.24;
+        const fw = w - dx;
+        const fh = h - dy;
+        return (
+          <g strokeLinejoin="round" strokeLinecap="round">
+            {fillOp > 0 && fillCol !== 'transparent' && (
+              <polygon
+                points={`0,${dy} ${dx},0 ${w},0 ${w},${fh} ${fw},${h} 0,${h}`}
+                fill={fillCol}
+                fillOpacity={fillOp}
+                stroke="none"
+              />
+            )}
+            <g fill="none" stroke={strokeCol} strokeWidth={shape.strokeWidth} strokeDasharray={dash}>
+              <rect x={0} y={dy} width={fw} height={fh} />
+              <polyline points={`0,${dy} ${dx},0 ${w},0 ${w},${fh} ${fw},${h}`} />
+              <line x1={fw} y1={dy} x2={w} y2={0} />
+            </g>
+            <g fill="none" stroke={strokeCol} strokeWidth={shape.strokeWidth} strokeDasharray="4 4" opacity={0.55}>
+              <polyline points={`${dx},0 ${dx},${fh} 0,${h}`} />
+              <line x1={dx} y1={fh} x2={w} y2={fh} />
+            </g>
+          </g>
+        );
+      })()}
+      {shape.shapeKind === 'cylinder' && (() => {
+        const erx = w / 2;
+        const ery = Math.min(20, h * 0.16);
+        const topCy = ery;
+        const botCy = h - ery;
+        return (
+          <g strokeLinejoin="round" strokeLinecap="round">
+            {fillOp > 0 && fillCol !== 'transparent' && (
+              <path
+                d={`M 0,${topCy} A ${erx} ${ery} 0 0 1 ${w},${topCy} L ${w},${botCy} A ${erx} ${ery} 0 0 1 0,${botCy} Z`}
+                fill={fillCol}
+                fillOpacity={fillOp}
+                stroke="none"
+              />
+            )}
+            <g fill="none" stroke={strokeCol} strokeWidth={shape.strokeWidth} strokeDasharray={dash}>
+              <ellipse cx={erx} cy={topCy} rx={erx} ry={ery} />
+              <line x1={0} y1={topCy} x2={0} y2={botCy} />
+              <line x1={w} y1={topCy} x2={w} y2={botCy} />
+              <path d={`M 0,${botCy} A ${erx} ${ery} 0 0 0 ${w},${botCy}`} />
+            </g>
+            <path
+              d={`M 0,${botCy} A ${erx} ${ery} 0 0 1 ${w},${botCy}`}
+              fill="none"
+              stroke={strokeCol}
+              strokeWidth={shape.strokeWidth}
+              strokeDasharray="4 4"
+              opacity={0.55}
+            />
+          </g>
+        );
+      })()}
+      {shape.shapeKind === 'cone' && (() => {
+        const erx = w / 2;
+        const ery = Math.min(20, h * 0.16);
+        const botCy = h - ery;
+        return (
+          <g strokeLinejoin="round" strokeLinecap="round">
+            {fillOp > 0 && fillCol !== 'transparent' && (
+              <path
+                d={`M ${erx},0 L ${w},${botCy} A ${erx} ${ery} 0 0 1 0,${botCy} Z`}
+                fill={fillCol}
+                fillOpacity={fillOp}
+                stroke="none"
+              />
+            )}
+            <g fill="none" stroke={strokeCol} strokeWidth={shape.strokeWidth} strokeDasharray={dash}>
+              <line x1={erx} y1={0} x2={0} y2={botCy} />
+              <line x1={erx} y1={0} x2={w} y2={botCy} />
+              <path d={`M 0,${botCy} A ${erx} ${ery} 0 0 0 ${w},${botCy}`} />
+            </g>
+            <path
+              d={`M 0,${botCy} A ${erx} ${ery} 0 0 1 ${w},${botCy}`}
+              fill="none"
+              stroke={strokeCol}
+              strokeWidth={shape.strokeWidth}
+              strokeDasharray="4 4"
+              opacity={0.55}
+            />
+          </g>
+        );
+      })()}
+      {shape.shapeKind === 'sphere' && (() => {
+        const erx = w / 2;
+        const ery = h / 2;
+        return (
+          <g strokeLinejoin="round" strokeLinecap="round">
+            <ellipse
+              cx={erx}
+              cy={ery}
+              rx={erx}
+              ry={ery}
+              fill={fillCol}
+              fillOpacity={fillOp}
+              stroke={strokeCol}
+              strokeWidth={shape.strokeWidth}
+              strokeDasharray={dash}
+            />
+            <path
+              d={`M 0,${ery} A ${erx} ${ery * 0.3} 0 0 0 ${w},${ery}`}
+              fill="none"
+              stroke={strokeCol}
+              strokeWidth={shape.strokeWidth}
+            />
+            <path
+              d={`M 0,${ery} A ${erx} ${ery * 0.3} 0 0 1 ${w},${ery}`}
+              fill="none"
+              stroke={strokeCol}
+              strokeWidth={shape.strokeWidth}
+              strokeDasharray="4 4"
+              opacity={0.55}
+            />
+          </g>
+        );
+      })()}
+      {shape.shapeKind === 'pyramid' && (() => {
+        const ax = w * 0.5;
+        const ay = 0;
+        const p1 = `${0},${h * 0.84}`;
+        const p2 = `${w * 0.68},${h}`;
+        const p3 = `${w},${h * 0.72}`;
+        const p4x = w * 0.32;
+        const p4y = h * 0.58;
+        return (
+          <g strokeLinejoin="round" strokeLinecap="round">
+            {fillOp > 0 && fillCol !== 'transparent' && (
+              <polygon
+                points={`${ax},${ay} ${p1} ${p2} ${p3}`}
+                fill={fillCol}
+                fillOpacity={fillOp}
+                stroke="none"
+              />
+            )}
+            <g fill="none" stroke={strokeCol} strokeWidth={shape.strokeWidth} strokeDasharray={dash}>
+              <polygon points={`${ax},${ay} ${p1} ${p2} ${p3}`} />
+              <line x1={ax} y1={ay} x2={w * 0.68} y2={h} />
+            </g>
+            <g fill="none" stroke={strokeCol} strokeWidth={shape.strokeWidth} strokeDasharray="4 4" opacity={0.55}>
+              <line x1={ax} y1={ay} x2={p4x} y2={p4y} />
+              <polyline points={`${p1} ${p4x},${p4y} ${p3}`} />
+            </g>
+          </g>
+        );
+      })()}
+      {shape.shapeKind === 'triangular-prism' && (() => {
+        const fTop = `${w * 0.28},${h * 0.24}`;
+        const fLeft = `0,${h}`;
+        const fRight = `${w * 0.58},${h}`;
+        const bTop = `${w * 0.7},0`;
+        const bLeftX = w * 0.42;
+        const bLeftY = h * 0.76;
+        const bRight = `${w},${h * 0.76}`;
+        return (
+          <g strokeLinejoin="round" strokeLinecap="round">
+            {fillOp > 0 && fillCol !== 'transparent' && (
+              <polygon
+                points={`${fLeft} ${fTop} ${bTop} ${bRight} ${fRight}`}
+                fill={fillCol}
+                fillOpacity={fillOp}
+                stroke="none"
+              />
+            )}
+            <g fill="none" stroke={strokeCol} strokeWidth={shape.strokeWidth} strokeDasharray={dash}>
+              <polygon points={`${fTop} ${fLeft} ${fRight}`} />
+              <polyline points={`${fTop} ${bTop} ${bRight} ${fRight}`} />
+            </g>
+            <g fill="none" stroke={strokeCol} strokeWidth={shape.strokeWidth} strokeDasharray="4 4" opacity={0.55}>
+              <polyline points={`${bTop} ${bLeftX},${bLeftY} ${bRight}`} />
+              <line x1={0} y1={h} x2={bLeftX} y2={bLeftY} />
+            </g>
+          </g>
+        );
+      })()}
+      {shape.shapeKind === 'axes' && (() => {
+        const axes = computeAxesGeometry(w, h, shape.axesStep ?? 1);
+        const showGrid = shape.axesShowGrid ?? true;
+        const labelColor = isDarkBoard ? '#E2E8F0' : '#1E293B';
+        const gridStroke = isDarkBoard ? 'rgba(226, 232, 240, 0.16)' : 'rgba(15, 23, 42, 0.13)';
+        const arrowLen = Math.max(7, Math.min(12, shape.strokeWidth * 2.5 + 3));
+        const arrowHalf = arrowLen * 0.45;
+        return (
+          <g>
+            {showGrid && axes.tickSpacing > 0 && (
+              <g stroke={gridStroke} strokeWidth={1} pointerEvents="none">
+                {axes.xTicks.map((t) => (
+                  <line key={`gx-${t.index}`} x1={t.pos} y1={0} x2={t.pos} y2={h} />
+                ))}
+                {axes.yTicks.map((t) => (
+                  <line key={`gy-${t.index}`} x1={0} y1={t.pos} x2={w} y2={t.pos} />
+                ))}
+              </g>
+            )}
+            <g stroke={strokeCol} strokeWidth={shape.strokeWidth} strokeDasharray={dash}>
+              <line x1={0} y1={axes.cy} x2={w} y2={axes.cy} />
+              <line x1={axes.cx} y1={0} x2={axes.cx} y2={h} />
+            </g>
+            <g fill={strokeCol}>
+              <polygon points={`${w},${axes.cy} ${w - arrowLen},${axes.cy - arrowHalf} ${w - arrowLen},${axes.cy + arrowHalf}`} />
+              <polygon points={`0,${axes.cy} ${arrowLen},${axes.cy - arrowHalf} ${arrowLen},${axes.cy + arrowHalf}`} />
+              <polygon points={`${axes.cx},0 ${axes.cx - arrowHalf},${arrowLen} ${axes.cx + arrowHalf},${arrowLen}`} />
+              <polygon points={`${axes.cx},${h} ${axes.cx - arrowHalf},${h - arrowLen} ${axes.cx + arrowHalf},${h - arrowLen}`} />
+            </g>
+            {axes.tickSpacing > 0 && (
+              <g>
+                {axes.xTicks.map((t) => (
+                  <g key={`xt-${t.index}`}>
+                    <line
+                      x1={t.pos}
+                      y1={axes.cy - 4}
+                      x2={t.pos}
+                      y2={axes.cy + 4}
+                      stroke={strokeCol}
+                      strokeWidth={Math.max(1.2, shape.strokeWidth * 0.65)}
+                    />
+                    {t.showLabel && (
+                      <text
+                        x={t.pos}
+                        y={axes.cy + 14}
+                        textAnchor="middle"
+                        fontSize={10}
+                        fontWeight={600}
+                        fill={labelColor}
+                        className="font-mono-math select-none"
+                      >
+                        {t.label}
+                      </text>
+                    )}
+                  </g>
+                ))}
+                {axes.yTicks.map((t) => (
+                  <g key={`yt-${t.index}`}>
+                    <line
+                      x1={axes.cx - 4}
+                      y1={t.pos}
+                      x2={axes.cx + 4}
+                      y2={t.pos}
+                      stroke={strokeCol}
+                      strokeWidth={Math.max(1.2, shape.strokeWidth * 0.65)}
+                    />
+                    {t.showLabel && (
+                      <text
+                        x={axes.cx - 7}
+                        y={t.pos}
+                        textAnchor="end"
+                        dominantBaseline="central"
+                        fontSize={10}
+                        fontWeight={600}
+                        fill={labelColor}
+                        className="font-mono-math select-none"
+                      >
+                        {t.label}
+                      </text>
+                    )}
+                  </g>
+                ))}
+              </g>
+            )}
+            {w >= 48 && h >= 48 && (
+              <g fill={labelColor} className="select-none">
+                <text
+                  x={w - 8}
+                  y={axes.cy - 9}
+                  textAnchor="end"
+                  fontSize={13}
+                  fontWeight={700}
+                  fontStyle="italic"
+                  fontFamily="'Fraunces', Georgia, serif"
+                >
+                  x
+                </text>
+                <text
+                  x={axes.cx + 10}
+                  y={13}
+                  textAnchor="start"
+                  fontSize={13}
+                  fontWeight={700}
+                  fontStyle="italic"
+                  fontFamily="'Fraunces', Georgia, serif"
+                >
+                  y
+                </text>
+              </g>
+            )}
+          </g>
+        );
+      })()}
+      {shape.shapeKind === 'quadrant-1' && (() => {
+        const q = computeQuadrant1Geometry(w, h, shape.axesStep ?? 1);
+        const showGrid = shape.axesShowGrid ?? true;
+        const labelColor = isDarkBoard ? '#E2E8F0' : '#1E293B';
+        const gridStroke = isDarkBoard ? 'rgba(226, 232, 240, 0.16)' : 'rgba(15, 23, 42, 0.13)';
+        const arrowLen = Math.max(7, Math.min(12, shape.strokeWidth * 2.5 + 3));
+        const arrowHalf = arrowLen * 0.45;
+        return (
+          <g>
+            {showGrid && q.tickSpacing > 0 && (
+              <g stroke={gridStroke} strokeWidth={1} pointerEvents="none">
+                {q.xTicks.map((t) => (
+                  <line key={`qgx-${t.index}`} x1={t.pos} y1={0} x2={t.pos} y2={q.oy} />
+                ))}
+                {q.yTicks.map((t) => (
+                  <line key={`qgy-${t.index}`} x1={q.ox} y1={t.pos} x2={w} y2={t.pos} />
+                ))}
+              </g>
+            )}
+            <g stroke={strokeCol} strokeWidth={shape.strokeWidth} strokeDasharray={dash}>
+              <line x1={q.ox} y1={q.oy} x2={w} y2={q.oy} />
+              <line x1={q.ox} y1={q.oy} x2={q.ox} y2={0} />
+            </g>
+            <g fill={strokeCol}>
+              <polygon points={`${w},${q.oy} ${w - arrowLen},${q.oy - arrowHalf} ${w - arrowLen},${q.oy + arrowHalf}`} />
+              <polygon points={`${q.ox},0 ${q.ox - arrowHalf},${arrowLen} ${q.ox + arrowHalf},${arrowLen}`} />
+            </g>
+            {q.tickSpacing > 0 && (
+              <g>
+                {q.xTicks.map((t) => (
+                  <g key={`qxt-${t.index}`}>
+                    <line
+                      x1={t.pos}
+                      y1={q.oy - 4}
+                      x2={t.pos}
+                      y2={q.oy + 4}
+                      stroke={strokeCol}
+                      strokeWidth={Math.max(1.2, shape.strokeWidth * 0.65)}
+                    />
+                    {t.showLabel && (
+                      <text
+                        x={t.pos}
+                        y={q.oy + 14}
+                        textAnchor="middle"
+                        fontSize={10}
+                        fontWeight={600}
+                        fill={labelColor}
+                        className="font-mono-math select-none"
+                      >
+                        {t.label}
+                      </text>
+                    )}
+                  </g>
+                ))}
+                {q.yTicks.map((t) => (
+                  <g key={`qyt-${t.index}`}>
+                    <line
+                      x1={q.ox - 4}
+                      y1={t.pos}
+                      x2={q.ox + 4}
+                      y2={t.pos}
+                      stroke={strokeCol}
+                      strokeWidth={Math.max(1.2, shape.strokeWidth * 0.65)}
+                    />
+                    {t.showLabel && (
+                      <text
+                        x={q.ox - 7}
+                        y={t.pos}
+                        textAnchor="end"
+                        dominantBaseline="central"
+                        fontSize={10}
+                        fontWeight={600}
+                        fill={labelColor}
+                        className="font-mono-math select-none"
+                      >
+                        {t.label}
+                      </text>
+                    )}
+                  </g>
+                ))}
+                <text
+                  x={q.ox - 6}
+                  y={q.oy + 12}
+                  textAnchor="end"
+                  fontSize={10}
+                  fontWeight={600}
+                  fill={labelColor}
+                  className="font-mono-math select-none"
+                >
+                  0
+                </text>
+              </g>
+            )}
+            {w >= 54 && h >= 54 && (
+              <g fill={labelColor} className="select-none">
+                <text
+                  x={w - 8}
+                  y={q.oy - 9}
+                  textAnchor="end"
+                  fontSize={13}
+                  fontWeight={700}
+                  fontStyle="italic"
+                  fontFamily="'Fraunces', Georgia, serif"
+                >
+                  x
+                </text>
+                <text
+                  x={q.ox + 10}
+                  y={13}
+                  textAnchor="start"
+                  fontSize={13}
+                  fontWeight={700}
+                  fontStyle="italic"
+                  fontFamily="'Fraunces', Georgia, serif"
+                >
+                  y
+                </text>
+              </g>
+            )}
+          </g>
+        );
+      })()}
+      {shape.shapeKind === 'number-line' && (() => {
+        const nl = computeNumberLineGeometry(w, h, shape.axesStep ?? 1);
+        const labelColor = isDarkBoard ? '#E2E8F0' : '#1E293B';
+        const arrowLen = Math.max(7, Math.min(12, shape.strokeWidth * 2.5 + 3));
+        const arrowHalf = arrowLen * 0.45;
+        return (
+          <g>
+            <line
+              x1={0}
+              y1={nl.cy}
+              x2={w}
+              y2={nl.cy}
+              stroke={strokeCol}
+              strokeWidth={shape.strokeWidth}
+              strokeDasharray={dash}
+            />
+            <g fill={strokeCol}>
+              <polygon points={`${w},${nl.cy} ${w - arrowLen},${nl.cy - arrowHalf} ${w - arrowLen},${nl.cy + arrowHalf}`} />
+              <polygon points={`0,${nl.cy} ${arrowLen},${nl.cy - arrowHalf} ${arrowLen},${nl.cy + arrowHalf}`} />
+            </g>
+            {nl.tickSpacing > 0 && (
+              <g>
+                {nl.ticks.map((t) => {
+                  const tickH = t.index === 0 ? 7 : 4.5;
+                  return (
+                    <g key={`nl-${t.index}`}>
+                      <line
+                        x1={t.pos}
+                        y1={nl.cy - tickH}
+                        x2={t.pos}
+                        y2={nl.cy + tickH}
+                        stroke={strokeCol}
+                        strokeWidth={Math.max(1.2, shape.strokeWidth * 0.65)}
+                      />
+                      {t.showLabel && (
+                        <text
+                          x={t.pos}
+                          y={nl.cy + 18}
+                          textAnchor="middle"
+                          fontSize={10}
+                          fontWeight={600}
+                          fill={labelColor}
+                          className="font-mono-math select-none"
+                        >
+                          {t.label}
+                        </text>
+                      )}
+                    </g>
+                  );
+                })}
+              </g>
+            )}
+          </g>
+        );
+      })()}
     </svg>
   );
 }
@@ -4066,86 +5113,44 @@ function drawShapePreview(
   h: number,
   color: string,
   size: number,
+  isDarkBoard = false,
+  axesStep = 1,
+  axesShowGrid = true,
+  extra?: {
+    showTransversal?: boolean;
+    transversalAngle?: number;
+    angleMeasure?: number;
+    showAngleMeasure?: boolean;
+    gridRows?: number;
+    gridCols?: number;
+    fractionNum?: number;
+    fractionDen?: number;
+  },
 ) {
-  ctx.save();
-  ctx.strokeStyle = color;
-  ctx.lineWidth = Math.max(2, size);
-  if (kind === 'dashed-line') ctx.setLineDash([8, 6]);
-  ctx.beginPath();
-  const rx = Math.min(x, x + w);
-  const ry = Math.min(y, y + h);
-  const rw = Math.abs(w);
-  const rh = Math.abs(h);
-  if (kind === 'rect') {
-    ctx.strokeRect(rx, ry, rw, rh);
-  } else if (kind === 'circle') {
-    ctx.ellipse(x + w / 2, y + h / 2, rw / 2, rh / 2, 0, 0, Math.PI * 2);
-    ctx.stroke();
-  } else if (kind === 'triangle') {
-    ctx.moveTo(rx + rw / 2, ry);
-    ctx.lineTo(rx, ry + rh);
-    ctx.lineTo(rx + rw, ry + rh);
-    ctx.closePath();
-    ctx.stroke();
-  } else if (kind === 'right-triangle') {
-    ctx.moveTo(rx, ry);
-    ctx.lineTo(rx, ry + rh);
-    ctx.lineTo(rx + rw, ry + rh);
-    ctx.closePath();
-    ctx.stroke();
-  } else if (kind === 'parallelogram') {
-    ctx.moveTo(rx + rw * 0.22, ry);
-    ctx.lineTo(rx + rw, ry);
-    ctx.lineTo(rx + rw * 0.78, ry + rh);
-    ctx.lineTo(rx, ry + rh);
-    ctx.closePath();
-    ctx.stroke();
-  } else if (kind === 'trapezoid') {
-    ctx.moveTo(rx + rw * 0.2, ry);
-    ctx.lineTo(rx + rw * 0.8, ry);
-    ctx.lineTo(rx + rw, ry + rh);
-    ctx.lineTo(rx, ry + rh);
-    ctx.closePath();
-    ctx.stroke();
-  } else if (kind === 'axes') {
-    ctx.moveTo(rx, ry + rh / 2);
-    ctx.lineTo(rx + rw, ry + rh / 2);
-    ctx.moveTo(rx + rw / 2, ry);
-    ctx.lineTo(rx + rw / 2, ry + rh);
-    ctx.stroke();
-  } else {
-    const x1 = x;
-    const y1 = y;
-    const x2 = x + w;
-    const y2 = y + h;
-    ctx.moveTo(x1, y1);
-    ctx.lineTo(x2, y2);
-    ctx.stroke();
-
-    if (kind === 'arrow' || kind === 'double-arrow') {
-      const headLen = Math.max(10, size * 3);
-      const angle = Math.atan2(y2 - y1, x2 - x1);
-      ctx.setLineDash([]);
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.moveTo(x2, y2);
-      ctx.lineTo(x2 - headLen * Math.cos(angle - Math.PI / 6), y2 - headLen * Math.sin(angle - Math.PI / 6));
-      ctx.lineTo(x2 - headLen * Math.cos(angle + Math.PI / 6), y2 - headLen * Math.sin(angle + Math.PI / 6));
-      ctx.closePath();
-      ctx.fill();
-
-      if (kind === 'double-arrow') {
-        const rev = angle + Math.PI;
-        ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        ctx.lineTo(x1 - headLen * Math.cos(rev - Math.PI / 6), y1 - headLen * Math.sin(rev - Math.PI / 6));
-        ctx.lineTo(x1 - headLen * Math.cos(rev + Math.PI / 6), y1 - headLen * Math.sin(rev + Math.PI / 6));
-        ctx.closePath();
-        ctx.fill();
-      }
-    }
-  }
-  ctx.restore();
+  drawShapeOnCanvas2D(ctx, {
+    kind,
+    x,
+    y,
+    w,
+    h,
+    strokeColor: color,
+    strokeWidth: Math.max(2, size),
+    lineStyle: kind === 'dotted-line' ? 'dotted' : kind === 'dashed-line' ? 'dashed' : 'solid',
+    dashed: kind === 'dashed-line',
+    startArrow: kind === 'double-arrow',
+    endArrow: kind === 'arrow' || kind === 'double-arrow',
+    isDarkBoard,
+    axesStep,
+    axesShowGrid,
+    showTransversal: extra?.showTransversal,
+    transversalAngle: extra?.transversalAngle,
+    angleMeasure: extra?.angleMeasure,
+    showAngleMeasure: extra?.showAngleMeasure,
+    gridRows: extra?.gridRows,
+    gridCols: extra?.gridCols,
+    fractionNum: extra?.fractionNum,
+    fractionDen: extra?.fractionDen,
+  });
 }
 
 function isEmbeddableVideo(url: string): boolean {

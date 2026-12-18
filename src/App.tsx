@@ -89,6 +89,7 @@ import { createEmptyBlankDeck } from './lib/seedDecks';
 import {
   createId,
   MATH_SYMBOL_GROUPS,
+  resolveShapeFill,
   TEXT_FONT_OPTIONS,
 } from './lib/mathUtils';
 import type {
@@ -188,11 +189,12 @@ const ERASER_SIZES = [10, 22, 38, 60, 88, 120];
 const SHAPE_WIDTHS = [2, 4, 7, 12];
 const SHAPE_FILLS = [
   { label: 'None', value: 'transparent' },
-  { label: 'Blue Tint', value: 'rgba(29, 78, 216, 0.16)' },
-  { label: 'Sky Tint', value: 'rgba(2, 132, 199, 0.16)' },
-  { label: 'Green Tint', value: 'rgba(5, 150, 105, 0.16)' },
-  { label: 'Red Tint', value: 'rgba(220, 38, 38, 0.16)' },
-  { label: 'Amber Tint', value: 'rgba(217, 119, 6, 0.18)' },
+  { label: 'Blue', value: '#1D4ED8' },
+  { label: 'Sky', value: '#0284C7' },
+  { label: 'Green', value: '#059669' },
+  { label: 'Red', value: '#DC2626' },
+  { label: 'Amber', value: '#D97706' },
+  { label: 'Purple', value: '#7C3AED' },
   { label: 'White', value: '#FFFFFF' },
 ];
 
@@ -228,28 +230,69 @@ function isCanvasHexDark(color: string): boolean {
 
 const SHAPE_CATEGORIES: { category: string; items: { kind: ShapeKind; label: string }[] }[] = [
   {
-    category: 'Lines & Vectors',
+    category: 'Lines & Angles',
     items: [
       { kind: 'line', label: 'Line Segment' },
       { kind: 'arrow', label: 'Arrow / Ray' },
       { kind: 'double-arrow', label: 'Double Arrow' },
       { kind: 'dashed-line', label: 'Dashed Line' },
+      { kind: 'dotted-line', label: 'Dotted Line' },
+      { kind: 'perpendicular', label: 'Perpendicular ⊥' },
+      { kind: 'parallel-lines', label: 'Parallel ∥' },
+      { kind: 'angle-acute', label: 'Angle' },
     ],
   },
   {
     category: '2D Geometry',
     items: [
       { kind: 'rect', label: 'Rectangle' },
+      { kind: 'rounded-rect', label: 'Rounded Rect' },
       { kind: 'circle', label: 'Circle / Ellipse' },
+      { kind: 'semicircle', label: 'Semicircle' },
       { kind: 'triangle', label: 'Triangle' },
       { kind: 'right-triangle', label: 'Right Triangle' },
+      { kind: 'diamond', label: 'Rhombus' },
       { kind: 'parallelogram', label: 'Parallelogram' },
       { kind: 'trapezoid', label: 'Trapezoid' },
+      { kind: 'pentagon', label: 'Pentagon' },
+      { kind: 'hexagon', label: 'Hexagon' },
+      { kind: 'octagon', label: 'Octagon' },
     ],
   },
   {
-    category: 'Coordinate',
-    items: [{ kind: 'axes', label: 'XY Axes' }],
+    category: '3D Solids',
+    items: [
+      { kind: 'cube', label: 'Cube / Prism' },
+      { kind: 'cylinder', label: 'Cylinder' },
+      { kind: 'cone', label: 'Cone' },
+      { kind: 'sphere', label: 'Sphere' },
+      { kind: 'pyramid', label: 'Pyramid' },
+      { kind: 'triangular-prism', label: 'Triangular Prism' },
+    ],
+  },
+  {
+    category: 'Algebra & Graphs',
+    items: [
+      { kind: 'axes', label: 'XY Plane (4-Quad)' },
+      { kind: 'quadrant-1', label: '1st Quadrant' },
+      { kind: 'number-line', label: 'Number Line' },
+      { kind: 'parabola', label: 'Parabola y=x²' },
+      { kind: 'abs-v', label: 'Absolute Val |x|' },
+      { kind: 'sine-wave', label: 'Sine Wave' },
+      { kind: 'cos-wave', label: 'Cos Wave' },
+      { kind: 'venn-2', label: 'Venn Diagram' },
+    ],
+  },
+  {
+    category: 'Diagrams & Objects',
+    items: [
+      { kind: 'star', label: '5-Point Star' },
+      { kind: 'speech-bubble', label: 'Callout Bubble' },
+      { kind: 'brace-left', label: 'Curly Brace {' },
+      { kind: 'cross-plus', label: 'Plus / Cross' },
+      { kind: 'grid-box', label: 'Area Grid' },
+      { kind: 'fraction-bar', label: 'Fraction Bar' },
+    ],
   },
 ];
 
@@ -268,6 +311,16 @@ export default function App() {
   const [penSize, setPenSize] = useState(4);
   const [eraserSize, setEraserSize] = useState(22);
   const [shapeKind, setShapeKind] = useState<ShapeKind>('right-triangle');
+  const [axesDefaultStep, setAxesDefaultStep] = useState<number>(1);
+  const [axesDefaultShowGrid, setAxesDefaultShowGrid] = useState<boolean>(true);
+  const [defaultShowTransversal, setDefaultShowTransversal] = useState<boolean>(false);
+  const [defaultTransversalAngle, setDefaultTransversalAngle] = useState<number>(65);
+  const [defaultAngleMeasure, setDefaultAngleMeasure] = useState<number>(45);
+  const [defaultShowAngleMeasure, setDefaultShowAngleMeasure] = useState<boolean>(true);
+  const [defaultGridRows, setDefaultGridRows] = useState<number>(3);
+  const [defaultGridCols, setDefaultGridCols] = useState<number>(3);
+  const [defaultFractionNum, setDefaultFractionNum] = useState<number>(1);
+  const [defaultFractionDen, setDefaultFractionDen] = useState<number>(4);
   const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
   const [selectedStrokeIds, setSelectedStrokeIds] = useState<string[]>([]);
   const [viewport, setViewport] = useState({ x: 0, y: 0, scale: 1 });
@@ -290,6 +343,13 @@ export default function App() {
   const [showGesturePopover, setShowGesturePopover] = useState(false);
   const [toolSettingsCollapsed, setToolSettingsCollapsed] = useState(false);
   const [showShapeMenu, setShowShapeMenu] = useState(false);
+  const [expandedShapeCats, setExpandedShapeCats] = useState<Record<string, boolean>>({
+    'Lines & Angles': true,
+    '2D Geometry': true,
+    '3D Solids': false,
+    'Algebra & Graphs': true,
+    'Diagrams & Objects': false,
+  });
   const [showMathToolsMenu, setShowMathToolsMenu] = useState(false);
   const [showPdfMenu, setShowPdfMenu] = useState(false);
   const [showCanvasColorMenu, setShowCanvasColorMenu] = useState(false);
@@ -1642,16 +1702,16 @@ export default function App() {
 
   return (
     <div className="h-screen w-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 overflow-hidden transition-colors">
-      {/* Unified Single-Row Top Bar (48px, overflow-visible so dropdowns never clip) */}
+      {/* Unified Single-Row Top Bar (Left: Brand & File | Center: Canvas & Tools | Right: Settings, Account & Present) */}
       {!presentMode && (
-        <header className="h-12 px-2.5 sm:px-3 bg-white dark:bg-[#0F172A] border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0 z-30 overflow-visible">
-          {/* Left: Brand, Flexible Lesson Title, Origin Dot & Primary Library Nav */}
-          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
+        <header className="h-12 px-3 sm:px-4 bg-white dark:bg-[#0F172A] border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 lg:gap-4 shrink-0 z-40 overflow-visible">
+          {/* Zone 1 (Left): Brand & Lesson File (Title, Library, Save, PDF Import/Export) */}
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
             <div className="shrink-0">
               <InkOverLockup iconClassName="w-7 h-7" showWordmark={true} />
             </div>
 
-            <div className="h-5 w-[1px] bg-slate-200 dark:bg-slate-700 mx-0.5 shrink-0" />
+            <div className="h-5 w-[1px] bg-slate-200 dark:bg-slate-700/80 mx-0.5 shrink-0" />
 
             <input
               value={deck.title}
@@ -1660,572 +1720,585 @@ export default function App() {
                 isDirtyRef.current = true;
                 setDeck((prev) => ({ ...prev, title: e.target.value, updatedAtMs: Date.now() }));
               }}
-              className="text-xs font-semibold text-[#142033] dark:text-slate-100 bg-slate-50/70 dark:bg-slate-800/80 border border-transparent hover:border-slate-300 dark:hover:border-slate-600 focus:border-[#155DFC] focus:bg-white dark:focus:bg-slate-800 rounded-lg px-2 py-1 focus:outline-none min-w-[72px] w-full max-w-[152px] shrink truncate"
-              title="Edit lesson title"
-            />
-            <span
-              className={`w-2 h-2 rounded-full shrink-0 ${
-                deck.origin === 'shared'
-                  ? 'bg-amber-500'
-                  : deck.origin === 'personal'
-                    ? 'bg-emerald-500'
-                    : deck.origin === 'cloud-link'
-                      ? 'bg-sky-500'
-                      : 'bg-slate-400'
-              }`}
+              className="text-xs sm:text-[13px] font-semibold text-[#142033] dark:text-slate-100 bg-transparent hover:bg-slate-100/70 dark:hover:bg-slate-800/70 border border-transparent hover:border-slate-200 dark:hover:border-slate-700 focus:border-[#155DFC] focus:bg-white dark:focus:bg-slate-800 rounded-lg px-2 py-1 focus:outline-none min-w-[80px] w-28 sm:w-36 lg:w-44 xl:w-52 shrink truncate transition-colors"
               title={
                 deck.origin === 'shared'
-                  ? 'Shared Master · edits save to Personal'
+                  ? 'Lesson title (Shared Master · edits save to Personal)'
                   : deck.origin === 'personal'
-                    ? 'Personal Library'
+                    ? 'Lesson title (Personal Library)'
                     : deck.origin === 'cloud-link'
-                      ? 'Read-Only Cloud Link'
-                      : 'Local Draft'
+                      ? 'Lesson title (Read-Only Cloud Link)'
+                      : 'Edit lesson title (Local Draft)'
               }
+              aria-label="Lesson title"
             />
 
-            <div className="hidden md:block h-5 w-[1px] bg-slate-200 dark:bg-slate-700 mx-0.5 shrink-0" />
-
-            <nav className="hidden md:flex items-center gap-0.5 text-xs font-medium text-slate-700 dark:text-slate-300 shrink-0">
+            <div className="flex items-center gap-0.5 shrink-0">
               <button
                 type="button"
-                onClick={() => setShowLibraryModal(true)}
-                className="h-8 px-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
-                title="Presentation Library & Files"
+                onClick={() => {
+                  closeAllToolMenus();
+                  setShowLibraryModal(true);
+                }}
+                className="h-8 px-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                title="Open Presentation Library & Files"
+                aria-label="Library"
               >
                 <FolderOpen className="w-4 h-4 text-[#155DFC] dark:text-blue-400 shrink-0" />
-                <span className="hidden xl:inline">Library</span>
+                <span className="hidden lg:inline">Library</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setInsertModalTab('graph')}
-                className="hidden 2xl:inline-flex h-8 px-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white items-center gap-1.5 whitespace-nowrap transition-colors"
-                title="Insert Graph, 3D Model, Table or Activity"
-              >
-                <Box className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
-                <span>Math Tools</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setInkOverMode((m) => (m === 'closed' ? 'overlay' : 'closed'))}
-                className="hidden 2xl:inline-flex h-8 px-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white items-center gap-1.5 whitespace-nowrap transition-colors"
-                title="Ink Over External App or Webpage"
-              >
-                <Globe className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                <span>Ink App</span>
-              </button>
-            </nav>
-          </div>
 
-          {/* Right: Organized Tool Clusters (History | Board & Lesson | File & Account | Live & Present) */}
-          <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={handleUndo}
-              disabled={undoStack.length === 0 || isReadOnlyLink}
-              className="w-8 h-8 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-slate-800 dark:text-slate-200 disabled:opacity-35 inline-flex items-center justify-center"
-              title="Undo"
-              aria-label="Undo"
-            >
-              <Undo2 className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={handleRedo}
-              disabled={redoStack.length === 0 || isReadOnlyLink}
-              className="w-8 h-8 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-slate-800 dark:text-slate-200 disabled:opacity-35 inline-flex items-center justify-center"
-              title="Redo"
-              aria-label="Redo"
-            >
-              <Redo2 className="w-4 h-4" />
-            </button>
-
-            <div className="h-5 w-[1px] bg-slate-200 dark:bg-slate-700 mx-0.5" />
-
-            {/* Background Grid Selector */}
-            <select
-              aria-label="Board Grid Background"
-              disabled={isReadOnlyLink}
-              value={currentSlide.backgroundType}
-              onChange={(e) =>
-                handleSlideChange((prev) => ({
-                  ...prev,
-                  backgroundType: e.target.value as BackgroundType,
-                }))
-              }
-              className="h-8 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 text-slate-700 dark:text-slate-200 focus:outline-none focus:border-blue-600 w-[98px] xl:w-[110px]"
-              title="Canvas Background Grid"
-            >
-              <option value="blank">Blank Canvas</option>
-              <option value="grid">Square Grid</option>
-              <option value="coordinate">XY Plane</option>
-              <option value="isometric">Isometric</option>
-              <option value="polar">Polar Grid</option>
-              <option value="lined">Ruled Lines</option>
-              {currentSlide.backgroundType === 'pdf' && <option value="pdf">PDF Page</option>}
-              {currentSlide.backgroundType === 'image' && <option value="image">Image Slide</option>}
-            </select>
-
-            {/* Canvas Background Color Picker */}
-            {!isReadOnlyLink && (
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = !showCanvasColorMenu;
-                    closeAllToolMenus();
-                    setShowCanvasColorMenu(next);
-                  }}
-                  className={`w-8 h-8 border rounded-lg inline-flex items-center justify-center relative transition-colors ${
-                    showCanvasColorMenu
-                      ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-500 text-blue-900 dark:text-blue-200'
-                      : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200'
-                  }`}
-                  title="Change Canvas Color"
-                  aria-label="Change Canvas Color"
-                >
-                  <span
-                    className="w-4 h-4 rounded-full border border-slate-400/80 dark:border-slate-500 shadow-2xs"
-                    style={{ backgroundColor: currentCanvasDisplayColor }}
-                  />
-                </button>
-                {showCanvasColorMenu && (
-                  <div className="absolute right-0 mt-1.5 w-64 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-xl p-3.5 z-50 space-y-3 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold text-slate-900 dark:text-slate-100">
-                        Canvas Color
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setSlideCanvasColor('#FFFFFF')}
-                        className={`px-2 py-0.5 rounded-md font-medium border transition-colors ${
-                          currentUsesThemeDefault
-                            ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-500 text-blue-800 dark:text-blue-200'
-                            : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                        }`}
-                        title="Automatically follow Light / Dark mode"
-                      >
-                        Theme Auto
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-5 gap-2">
-                      {CANVAS_COLOR_PRESETS.map((preset) => {
-                        const isActive =
-                          !currentUsesThemeDefault &&
-                          currentSlide.backgroundColor?.toUpperCase() === preset.value.toUpperCase();
-                        return (
-                          <button
-                            key={preset.value}
-                            type="button"
-                            onClick={() => setSlideCanvasColor(preset.value)}
-                            style={{ backgroundColor: preset.value }}
-                            className={`w-9 h-9 rounded-xl border transition-transform hover:scale-105 ${
-                              isActive
-                                ? 'ring-2 ring-blue-600 ring-offset-2 dark:ring-offset-slate-900 border-blue-600'
-                                : 'border-slate-300 dark:border-slate-600'
-                            }`}
-                            title={preset.label}
-                            aria-label={preset.label}
-                          />
-                        );
-                      })}
-                    </div>
-
-                    <div className="pt-2 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2">
-                      <label className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-200 font-medium cursor-pointer">
-                        <input
-                          type="color"
-                          value={currentCanvasDisplayColor}
-                          onChange={(e) => {
-                            const picked = e.target.value;
-                            const safeVal =
-                              theme === 'dark' && picked.toUpperCase() === '#FFFFFF'
-                                ? '#FEFEFE'
-                                : picked;
-                            setSlideCanvasColor(safeVal);
-                          }}
-                          className="w-7 h-7 rounded cursor-pointer border border-slate-300 dark:border-slate-600 bg-transparent"
-                          title="Pick any custom canvas color"
-                        />
-                        <span>Custom</span>
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSlideCanvasColor(
-                            currentUsesThemeDefault ? '#FFFFFF' : currentSlide.backgroundColor,
-                            true,
-                          );
-                          setShowCanvasColorMenu(false);
-                          showToast('Applied canvas color to all slides');
-                        }}
-                        className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 font-medium"
-                      >
-                        Apply to All
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Import PDF */}
-            {!isReadOnlyLink && (
-              <div className="relative">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next = !showPdfMenu;
-                      closeAllToolMenus();
-                      setShowPdfMenu(next);
-                    }}
-                    className="h-8 px-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-xs font-medium text-slate-800 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap"
-                    title="Import PDF into Slideshow"
-                    aria-label="Import PDF"
-                  >
-                    <FileUp className="w-4 h-4 text-blue-700 dark:text-blue-400" />
-                    <span className="hidden xl:inline">PDF</span>
-                  </button>
-                {showPdfMenu && (
-                  <div className="absolute right-0 mt-1.5 w-72 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-xl p-2 z-50 space-y-1 text-sm">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowPdfMenu(false);
-                        pdfAppendInputRef.current?.click();
-                      }}
-                      className="w-full text-left px-3.5 py-2.5 rounded-xl hover:bg-blue-50 dark:hover:bg-blue-950/60 hover:text-blue-900 dark:hover:text-blue-200 font-medium"
-                    >
-                      Append Pages to This Slideshow
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowPdfMenu(false);
-                        pdfReplaceInputRef.current?.click();
-                      }}
-                      className="w-full text-left px-3.5 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-medium"
-                    >
-                      Start New Slideshow from PDF
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Quick Math Symbols */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !showSymbolPopover;
-                  closeAllToolMenus();
-                  setShowSymbolPopover(next);
-                }}
-                className={`h-8 px-2 border rounded-lg text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap ${
-                  showSymbolPopover
-                    ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-500 text-blue-900 dark:text-blue-200'
-                    : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200'
-                }`}
-                title="Insert Math Symbols"
-              >
-                <Sigma className="w-4 h-4 text-blue-700 dark:text-blue-400" />
-                <span className="hidden 2xl:inline">Symbols</span>
-              </button>
-              {showSymbolPopover && (
-                <div className="absolute right-0 mt-1.5 w-96 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-xl p-4 z-50 space-y-3">
-                  <div className="text-sm font-semibold text-slate-900 dark:text-white">
-                    Quick Math Symbols (Click to Insert)
-                  </div>
-                  {MATH_SYMBOL_GROUPS.map((g) => (
-                    <div key={g.group}>
-                      <div className="text-xs text-slate-500 dark:text-slate-400 mb-1.5">{g.group}</div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {g.items.map((sym) => (
-                          <button
-                            key={sym.label}
-                            type="button"
-                            onClick={() => insertSymbolToBoard(sym.insert)}
-                            className="px-3 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-blue-100 dark:hover:bg-blue-900/60 hover:text-blue-900 dark:hover:text-blue-200 rounded-lg text-sm font-mono-math"
-                          >
-                            {sym.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Virtual Geometry Manipulatives (Ruler, Protractor, Compass, Screen Shade) */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !showMathToolsMenu;
-                  closeAllToolMenus();
-                  setShowMathToolsMenu(next);
-                }}
-                className={`h-8 px-2 border rounded-lg text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap ${
-                  virtualTools.ruler || virtualTools.protractor || virtualTools.compass || currentSlide.curtain?.enabled
-                    ? 'bg-sky-50 dark:bg-sky-950/60 border-sky-500 text-sky-900 dark:text-sky-200'
-                    : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200'
-                }`}
-                title="Geometry Instruments & Screen Shade"
-              >
-                <Compass className="w-4 h-4 text-sky-700 dark:text-sky-400" />
-                <span className="hidden 2xl:inline">Instruments</span>
-              </button>
-              {showMathToolsMenu && (
-                <div className="absolute right-0 mt-1.5 w-64 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-xl p-2.5 z-50 space-y-1.5 text-sm">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setVirtualTools((t) => ({ ...t, ruler: !t.ruler }));
-                      setShowMathToolsMenu(false);
-                    }}
-                    className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between"
-                  >
-                    <span className="inline-flex items-center gap-2.5 font-medium">
-                      <Ruler className="w-4.5 h-4.5" /> Ruler
-                    </span>
-                    <span className="text-xs text-slate-500 dark:text-slate-400">
-                      {virtualTools.ruler ? 'On' : 'Off'}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setVirtualTools((t) => ({ ...t, protractor: !t.protractor }));
-                      setShowMathToolsMenu(false);
-                    }}
-                    className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between"
-                  >
-                    <span className="inline-flex items-center gap-2.5 font-medium">
-                      <CircleDot className="w-4.5 h-4.5" /> Protractor
-                    </span>
-                    <span className="text-xs text-slate-500 dark:text-slate-400">
-                      {virtualTools.protractor ? 'On' : 'Off'}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setVirtualTools((t) => ({ ...t, compass: !t.compass }));
-                      setShowMathToolsMenu(false);
-                    }}
-                    className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between"
-                  >
-                    <span className="inline-flex items-center gap-2.5 font-medium">
-                      <Compass className="w-4.5 h-4.5" /> Compass
-                    </span>
-                    <span className="text-xs text-slate-500 dark:text-slate-400">
-                      {virtualTools.compass ? 'On' : 'Off'}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleSlideChange((prev) => ({
-                        ...prev,
-                        curtain: {
-                          enabled: !prev.curtain?.enabled,
-                          edge: prev.curtain?.edge || 'top',
-                          coverage: prev.curtain?.coverage || 50,
-                        },
-                      }));
-                      setShowMathToolsMenu(false);
-                    }}
-                    className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between"
-                  >
-                    <span className="inline-flex items-center gap-2.5 font-medium">
-                      <EyeOff className="w-4.5 h-4.5" /> Screen Shade
-                    </span>
-                    <span className="text-xs text-slate-500 dark:text-slate-400">
-                      {currentSlide.curtain?.enabled ? 'On' : 'Off'}
-                    </span>
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* Gesture & Touch Discrimination Settings */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !showGesturePopover;
-                  closeAllToolMenus();
-                  setShowGesturePopover(next);
-                }}
-                className={`h-8 px-2 border rounded-lg text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap ${
-                  showGesturePopover
-                    ? 'bg-slate-100 dark:bg-slate-800 border-slate-400 dark:border-slate-500 text-slate-900 dark:text-white'
-                    : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200'
-                }`}
-                title="Touch, Stylus & Gesture Settings"
-              >
-                <SlidersHorizontal className="w-4 h-4 text-slate-700 dark:text-slate-300" />
-                <span className="hidden 2xl:inline">Gestures</span>
-              </button>
-              {showGesturePopover && (
-                <div className="absolute right-0 mt-1.5 w-80 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-xl p-4 z-50 space-y-3 text-sm">
-                  <div className="font-semibold text-slate-900 dark:text-white">Touch & Input Recognition</div>
-                  <label className="flex items-start gap-2.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={gestureSettings.stylusOnlyInk}
-                      onChange={(e) =>
-                        setGestureSettings((g) => ({ ...g, stylusOnlyInk: e.target.checked }))
-                      }
-                      className="mt-1 w-4 h-4 accent-blue-700"
-                    />
-                    <span>
-                      <span className="font-medium text-slate-800 dark:text-slate-200 block">
-                        Stylus Inks / Finger Selects
-                      </span>
-                      <span className="text-xs text-slate-500 dark:text-slate-400">
-                        Disable to allow multi-touch simultaneous writing with fingers.
-                      </span>
-                    </span>
-                  </label>
-                  <label className="flex items-start gap-2.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={gestureSettings.palmEraseEnabled}
-                      onChange={(e) =>
-                        setGestureSettings((g) => ({ ...g, palmEraseEnabled: e.target.checked }))
-                      }
-                      className="mt-1 w-4 h-4 accent-blue-700"
-                    />
-                    <span>
-                      <span className="font-medium text-slate-800 dark:text-slate-200 block">
-                        Palm / Closed-Fist Eraser
-                      </span>
-                      <span className="text-xs text-slate-500 dark:text-slate-400">
-                        Broad touch contact automatically erases ink.
-                      </span>
-                    </span>
-                  </label>
-                  <label className="flex items-start gap-2.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={gestureSettings.circleToEraseEnabled}
-                      onChange={(e) =>
-                        setGestureSettings((g) => ({
-                          ...g,
-                          circleToEraseEnabled: e.target.checked,
-                        }))
-                      }
-                      className="mt-1 w-4 h-4 accent-blue-700"
-                    />
-                    <span>
-                      <span className="font-medium text-slate-800 dark:text-slate-200 block">
-                        Circle & Tap Center to Erase
-                      </span>
-                      <span className="text-xs text-slate-500 dark:text-slate-400">
-                        Loop around strokes/objects then tap the center to clear all.
-                      </span>
-                    </span>
-                  </label>
-                  <label className="flex items-start gap-2.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={gestureSettings.autoSnapShapes}
-                      onChange={(e) =>
-                        setGestureSettings((g) => ({ ...g, autoSnapShapes: e.target.checked }))
-                      }
-                      className="mt-1 w-4 h-4 accent-blue-700"
-                    />
-                    <span>
-                      <span className="font-medium text-slate-800 dark:text-slate-200 block">
-                        Auto-Snap Freehand Shapes
-                      </span>
-                      <span className="text-xs text-slate-500 dark:text-slate-400">
-                        Converts freehand lines, circles, triangles & rectangles into crisp shapes.
-                      </span>
-                    </span>
-                  </label>
-                  {!isReadOnlyLink && (
-                    <div className="pt-2 border-t border-slate-200 dark:border-slate-700">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          closeAllToolMenus();
-                          setShowToolbarCustomizer(true);
-                        }}
-                        className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 flex items-center justify-center gap-1.5"
-                      >
-                        <Settings2 className="w-3.5 h-3.5 text-[#155DFC]" />
-                        Customize Drawing Toolbar...
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div className="h-5 w-[1px] bg-slate-200 dark:bg-slate-700 mx-0.5" />
-
-            {/* Light / Dark Mode Toggle */}
-            <button
-              type="button"
-              onClick={toggleTheme}
-              className="w-8 h-8 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-slate-700 dark:text-amber-300 inline-flex items-center justify-center transition-colors"
-              title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-              aria-label={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-            >
-              {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-            </button>
-
-            {/* Export PDF */}
-            <button
-              type="button"
-              onClick={() => exportDeckToPdf(deck)}
-              className="w-8 h-8 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-slate-700 dark:text-slate-200 inline-flex items-center justify-center transition-colors"
-              title="Export Slideshow to PDF"
-              aria-label="Export PDF"
-            >
-              <FileDown className="w-4 h-4 text-slate-700 dark:text-slate-300" />
-            </button>
-
-            {/* Save / Account */}
-            {user ? (
-              <div className="flex items-center gap-1">
+              {user && !isReadOnlyLink && (
                 <button
                   type="button"
                   onClick={handleSavePersonalNow}
-                  className="h-8 px-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-xs font-medium text-slate-800 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap relative"
+                  className="h-8 px-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
                   title={
                     syncStatus === 'saving'
                       ? 'Saving to Personal Library...'
                       : syncStatus === 'saved'
                         ? 'Saved to Personal Library'
-                        : 'Save Copy to Personal Library'
+                        : 'Save to Personal Library'
                   }
                   aria-label="Save to Personal Library"
                 >
-                  <Save className="w-4 h-4 text-blue-700 dark:text-blue-400" />
-                  <span className="hidden 2xl:inline">
+                  {syncStatus === 'saved' ? (
+                    <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  ) : (
+                    <Save className="w-4 h-4 text-[#155DFC] dark:text-blue-400 shrink-0" />
+                  )}
+                  <span className="hidden xl:inline">
                     {syncStatus === 'saving'
                       ? 'Saving...'
                       : syncStatus === 'saved'
                         ? 'Saved'
                         : 'Save'}
                   </span>
-                  {syncStatus === 'saved' && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 2xl:hidden" />
-                  )}
-                  {syncStatus === 'saving' && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse 2xl:hidden" />
-                  )}
                 </button>
+              )}
+
+              {/* Unified PDF Import & Export Menu */}
+              <div className="relative hidden sm:block">
                 <button
                   type="button"
-                  onClick={() => setShowLibraryModal(true)}
-                  className="w-8 h-8 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg text-xs font-semibold text-[#142033] dark:text-slate-100 inline-flex items-center justify-center shrink-0 overflow-hidden"
+                  onClick={() => {
+                    const next = !showPdfMenu;
+                    closeAllToolMenus();
+                    setShowPdfMenu(next);
+                  }}
+                  className={`h-8 px-2 rounded-lg text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
+                    showPdfMenu
+                      ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-800 dark:text-blue-200'
+                      : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
+                  }`}
+                  title="Import or Export PDF & Images"
+                  aria-label="PDF Import and Export"
+                >
+                  <FileUp className="w-4 h-4 text-[#155DFC] dark:text-blue-400 shrink-0" />
+                  <span className="hidden lg:inline">PDF</span>
+                  <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
+                </button>
+                {showPdfMenu && (
+                  <div className="absolute left-0 mt-1.5 w-64 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-xl p-2 z-50 space-y-1 text-xs">
+                    {!isReadOnlyLink && (
+                      <>
+                        <div className="px-2.5 pt-1 pb-0.5 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
+                          Import
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowPdfMenu(false);
+                            pdfAppendInputRef.current?.click();
+                          }}
+                          className="w-full text-left px-3 py-2 rounded-xl hover:bg-blue-50 dark:hover:bg-blue-950/60 hover:text-blue-900 dark:hover:text-blue-200 font-medium text-slate-700 dark:text-slate-200 flex items-center gap-2"
+                        >
+                          <FileUp className="w-3.5 h-3.5 text-[#155DFC] dark:text-blue-400 shrink-0" />
+                          <span>Append PDF Pages to Deck</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowPdfMenu(false);
+                            pdfReplaceInputRef.current?.click();
+                          }}
+                          className="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 font-medium text-slate-700 dark:text-slate-200 flex items-center gap-2"
+                        >
+                          <FileUp className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
+                          <span>New Slideshow from PDF</span>
+                        </button>
+                        <div className="my-1 border-t border-slate-200 dark:border-slate-700/80" />
+                      </>
+                    )}
+                    <div className="px-2.5 pt-1 pb-0.5 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
+                      Export
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowPdfMenu(false);
+                        exportDeckToPdf(deck);
+                      }}
+                      className="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 font-medium text-slate-700 dark:text-slate-200 flex items-center gap-2"
+                    >
+                      <FileDown className="w-3.5 h-3.5 text-[#155DFC] dark:text-blue-400 shrink-0" />
+                      <span>Export Slideshow to PDF</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowPdfMenu(false);
+                        exportSlideToPng(currentSlide);
+                      }}
+                      className="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 font-medium text-slate-700 dark:text-slate-200 flex items-center gap-2"
+                    >
+                      <FileDown className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
+                      <span>Export Current Slide (PNG)</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Zone 2 (Center): History, Canvas Surface & Teaching Tools */}
+          <div className="hidden md:flex items-center gap-2 shrink-0">
+            {/* History Segmented Control */}
+            <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/70 divide-x divide-slate-200 dark:divide-slate-700/80 overflow-hidden">
+              <button
+                type="button"
+                onClick={handleUndo}
+                disabled={undoStack.length === 0 || isReadOnlyLink}
+                className="w-8 h-8 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 disabled:opacity-35 inline-flex items-center justify-center transition-colors"
+                title="Undo"
+                aria-label="Undo"
+              >
+                <Undo2 className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={handleRedo}
+                disabled={redoStack.length === 0 || isReadOnlyLink}
+                className="w-8 h-8 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 disabled:opacity-35 inline-flex items-center justify-center transition-colors"
+                title="Redo"
+                aria-label="Redo"
+              >
+                <Redo2 className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Canvas Grid & Background Color Group */}
+            <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/70 divide-x divide-slate-200 dark:divide-slate-700/80">
+              <select
+                aria-label="Board Grid Background"
+                disabled={isReadOnlyLink}
+                value={currentSlide.backgroundType}
+                onChange={(e) =>
+                  handleSlideChange((prev) => ({
+                    ...prev,
+                    backgroundType: e.target.value as BackgroundType,
+                  }))
+                }
+                className="h-8 text-xs font-medium bg-transparent pl-2.5 pr-1.5 text-slate-700 dark:text-slate-200 focus:outline-none w-[124px] lg:w-[132px] cursor-pointer"
+                title="Canvas Background Pattern"
+              >
+                <option value="blank" className="bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100">Blank Canvas</option>
+                <option value="grid" className="bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100">Square Grid</option>
+                <option value="coordinate" className="bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100">XY Plane</option>
+                <option value="isometric" className="bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100">Isometric</option>
+                <option value="polar" className="bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100">Polar Grid</option>
+                <option value="lined" className="bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100">Ruled Lines</option>
+                {currentSlide.backgroundType === 'pdf' && <option value="pdf" className="bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100">PDF Page</option>}
+                {currentSlide.backgroundType === 'image' && <option value="image" className="bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100">Image Slide</option>}
+              </select>
+
+              {!isReadOnlyLink && (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !showCanvasColorMenu;
+                      closeAllToolMenus();
+                      setShowCanvasColorMenu(next);
+                    }}
+                    className={`w-8 h-8 inline-flex items-center justify-center relative rounded-r-lg transition-colors ${
+                      showCanvasColorMenu
+                        ? 'bg-blue-50 dark:bg-blue-950/60'
+                        : 'hover:bg-slate-100 dark:hover:bg-slate-700'
+                    }`}
+                    title="Change Canvas Color"
+                    aria-label="Change Canvas Color"
+                  >
+                    <span
+                      className="w-4 h-4 rounded-full border border-slate-400/80 dark:border-slate-500 shadow-2xs"
+                      style={{ backgroundColor: currentCanvasDisplayColor }}
+                    />
+                  </button>
+                  {showCanvasColorMenu && (
+                    <div className="absolute left-1/2 -translate-x-1/2 mt-1.5 w-64 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-xl p-3.5 z-50 space-y-3 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-slate-900 dark:text-slate-100">
+                          Canvas Color
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSlideCanvasColor('#FFFFFF')}
+                          className={`px-2 py-0.5 rounded-md font-medium border transition-colors ${
+                            currentUsesThemeDefault
+                              ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-500 text-blue-800 dark:text-blue-200'
+                              : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          }`}
+                          title="Automatically follow Light / Dark mode"
+                        >
+                          Theme Auto
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-5 gap-2">
+                        {CANVAS_COLOR_PRESETS.map((preset) => {
+                          const isActive =
+                            !currentUsesThemeDefault &&
+                            currentSlide.backgroundColor?.toUpperCase() === preset.value.toUpperCase();
+                          return (
+                            <button
+                              key={preset.value}
+                              type="button"
+                              onClick={() => setSlideCanvasColor(preset.value)}
+                              style={{ backgroundColor: preset.value }}
+                              className={`w-9 h-9 rounded-xl border transition-transform hover:scale-105 ${
+                                isActive
+                                  ? 'ring-2 ring-blue-600 ring-offset-2 dark:ring-offset-slate-900 border-blue-600'
+                                  : 'border-slate-300 dark:border-slate-600'
+                              }`}
+                              title={preset.label}
+                              aria-label={preset.label}
+                            />
+                          );
+                        })}
+                      </div>
+
+                      <div className="pt-2 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2">
+                        <label className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-200 font-medium cursor-pointer">
+                          <input
+                            type="color"
+                            value={currentCanvasDisplayColor}
+                            onChange={(e) => {
+                              const picked = e.target.value;
+                              const safeVal =
+                                theme === 'dark' && picked.toUpperCase() === '#FFFFFF'
+                                  ? '#FEFEFE'
+                                  : picked;
+                              setSlideCanvasColor(safeVal);
+                            }}
+                            className="w-7 h-7 rounded cursor-pointer border border-slate-300 dark:border-slate-600 bg-transparent"
+                            title="Pick any custom canvas color"
+                          />
+                          <span>Custom</span>
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSlideCanvasColor(
+                              currentUsesThemeDefault ? '#FFFFFF' : currentSlide.backgroundColor,
+                              true,
+                            );
+                            setShowCanvasColorMenu(false);
+                            showToast('Applied canvas color to all slides');
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 font-medium"
+                        >
+                          Apply to All
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Teaching & Geometry Utilities (Symbols & Instruments) */}
+            <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/70 divide-x divide-slate-200 dark:divide-slate-700/80">
+              {/* Quick Math Symbols */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !showSymbolPopover;
+                    closeAllToolMenus();
+                    setShowSymbolPopover(next);
+                  }}
+                  className={`h-8 px-2.5 rounded-l-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                    showSymbolPopover
+                      ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-900 dark:text-blue-200'
+                      : 'hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
+                  }`}
+                  title="Insert Math Symbols"
+                  aria-label="Insert Math Symbols"
+                >
+                  <Sigma className="w-4 h-4 text-[#155DFC] dark:text-blue-400" />
+                  <span className="hidden 2xl:inline">Symbols</span>
+                </button>
+                {showSymbolPopover && (
+                  <div className="absolute left-1/2 -translate-x-1/2 mt-1.5 w-96 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-xl p-4 z-50 space-y-3">
+                    <div className="text-sm font-semibold text-slate-900 dark:text-white">
+                      Quick Math Symbols (Click to Insert)
+                    </div>
+                    {MATH_SYMBOL_GROUPS.map((g) => (
+                      <div key={g.group}>
+                        <div className="text-xs text-slate-500 dark:text-slate-400 mb-1.5">{g.group}</div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {g.items.map((sym) => (
+                            <button
+                              key={sym.label}
+                              type="button"
+                              onClick={() => insertSymbolToBoard(sym.insert)}
+                              className="px-3 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-blue-100 dark:hover:bg-blue-900/60 hover:text-blue-900 dark:hover:text-blue-200 rounded-lg text-sm font-mono-math"
+                            >
+                              {sym.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Virtual Geometry Manipulatives (Ruler, Protractor, Compass, Screen Shade) */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !showMathToolsMenu;
+                    closeAllToolMenus();
+                    setShowMathToolsMenu(next);
+                  }}
+                  className={`h-8 px-2.5 rounded-r-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                    virtualTools.ruler || virtualTools.protractor || virtualTools.compass || currentSlide.curtain?.enabled
+                      ? 'bg-sky-50 dark:bg-sky-950/60 text-sky-900 dark:text-sky-200'
+                      : 'hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
+                  }`}
+                  title="Geometry Instruments & Screen Shade"
+                  aria-label="Geometry Instruments and Screen Shade"
+                >
+                  <Compass className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+                  <span className="hidden 2xl:inline">Instruments</span>
+                </button>
+                {showMathToolsMenu && (
+                  <div className="absolute left-1/2 -translate-x-1/2 mt-1.5 w-64 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-xl p-2.5 z-50 space-y-1.5 text-sm">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVirtualTools((t) => ({ ...t, ruler: !t.ruler }));
+                        setShowMathToolsMenu(false);
+                      }}
+                      className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between"
+                    >
+                      <span className="inline-flex items-center gap-2.5 font-medium">
+                        <Ruler className="w-4.5 h-4.5" /> Ruler
+                      </span>
+                      <span className="text-xs text-slate-500 dark:text-slate-400">
+                        {virtualTools.ruler ? 'On' : 'Off'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVirtualTools((t) => ({ ...t, protractor: !t.protractor }));
+                        setShowMathToolsMenu(false);
+                      }}
+                      className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between"
+                    >
+                      <span className="inline-flex items-center gap-2.5 font-medium">
+                        <CircleDot className="w-4.5 h-4.5" /> Protractor
+                      </span>
+                      <span className="text-xs text-slate-500 dark:text-slate-400">
+                        {virtualTools.protractor ? 'On' : 'Off'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVirtualTools((t) => ({ ...t, compass: !t.compass }));
+                        setShowMathToolsMenu(false);
+                      }}
+                      className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between"
+                    >
+                      <span className="inline-flex items-center gap-2.5 font-medium">
+                        <Compass className="w-4.5 h-4.5" /> Compass
+                      </span>
+                      <span className="text-xs text-slate-500 dark:text-slate-400">
+                        {virtualTools.compass ? 'On' : 'Off'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleSlideChange((prev) => ({
+                          ...prev,
+                          curtain: {
+                            enabled: !prev.curtain?.enabled,
+                            edge: prev.curtain?.edge || 'top',
+                            coverage: prev.curtain?.coverage || 50,
+                          },
+                        }));
+                        setShowMathToolsMenu(false);
+                      }}
+                      className="w-full px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between"
+                    >
+                      <span className="inline-flex items-center gap-2.5 font-medium">
+                        <EyeOff className="w-4.5 h-4.5" /> Screen Shade
+                      </span>
+                      <span className="text-xs text-slate-500 dark:text-slate-400">
+                        {currentSlide.curtain?.enabled ? 'On' : 'Off'}
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Zone 3 (Right): Preferences, Account, Classroom & Present */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {/* App Preferences & Account */}
+            <div className="flex items-center gap-0.5">
+              {/* Gesture, Stylus & Toolbar Settings */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !showGesturePopover;
+                    closeAllToolMenus();
+                    setShowGesturePopover(next);
+                  }}
+                  className={`w-8 h-8 rounded-lg inline-flex items-center justify-center transition-colors ${
+                    showGesturePopover
+                      ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white'
+                      : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300'
+                  }`}
+                  title="Input, Gestures & Toolbar Settings"
+                  aria-label="Input, Gestures and Toolbar Settings"
+                >
+                  <SlidersHorizontal className="w-4 h-4" />
+                </button>
+                {showGesturePopover && (
+                  <div className="absolute right-0 mt-1.5 w-80 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-xl p-4 z-50 space-y-3 text-sm">
+                    <div className="font-semibold text-slate-900 dark:text-white">Touch & Input Recognition</div>
+                    <label className="flex items-start gap-2.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={gestureSettings.stylusOnlyInk}
+                        onChange={(e) =>
+                          setGestureSettings((g) => ({ ...g, stylusOnlyInk: e.target.checked }))
+                        }
+                        className="mt-1 w-4 h-4 accent-blue-700"
+                      />
+                      <span>
+                        <span className="font-medium text-slate-800 dark:text-slate-200 block">
+                          Stylus Inks / Finger Selects
+                        </span>
+                        <span className="text-xs text-slate-500 dark:text-slate-400">
+                          Disable to allow multi-touch simultaneous writing with fingers.
+                        </span>
+                      </span>
+                    </label>
+                    <label className="flex items-start gap-2.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={gestureSettings.palmEraseEnabled}
+                        onChange={(e) =>
+                          setGestureSettings((g) => ({ ...g, palmEraseEnabled: e.target.checked }))
+                        }
+                        className="mt-1 w-4 h-4 accent-blue-700"
+                      />
+                      <span>
+                        <span className="font-medium text-slate-800 dark:text-slate-200 block">
+                          Palm / Closed-Fist Eraser
+                        </span>
+                        <span className="text-xs text-slate-500 dark:text-slate-400">
+                          Broad touch contact automatically erases ink.
+                        </span>
+                      </span>
+                    </label>
+                    <label className="flex items-start gap-2.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={gestureSettings.circleToEraseEnabled}
+                        onChange={(e) =>
+                          setGestureSettings((g) => ({
+                            ...g,
+                            circleToEraseEnabled: e.target.checked,
+                          }))
+                        }
+                        className="mt-1 w-4 h-4 accent-blue-700"
+                      />
+                      <span>
+                        <span className="font-medium text-slate-800 dark:text-slate-200 block">
+                          Circle & Tap Center to Erase
+                        </span>
+                        <span className="text-xs text-slate-500 dark:text-slate-400">
+                          Loop around strokes/objects then tap the center to clear all.
+                        </span>
+                      </span>
+                    </label>
+                    <label className="flex items-start gap-2.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={gestureSettings.autoSnapShapes}
+                        onChange={(e) =>
+                          setGestureSettings((g) => ({ ...g, autoSnapShapes: e.target.checked }))
+                        }
+                        className="mt-1 w-4 h-4 accent-blue-700"
+                      />
+                      <span>
+                        <span className="font-medium text-slate-800 dark:text-slate-200 block">
+                          Auto-Snap Freehand Shapes
+                        </span>
+                        <span className="text-xs text-slate-500 dark:text-slate-400">
+                          Converts freehand lines, circles, triangles & rectangles into crisp shapes.
+                        </span>
+                      </span>
+                    </label>
+                    {!isReadOnlyLink && (
+                      <div className="pt-2 border-t border-slate-200 dark:border-slate-700">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            closeAllToolMenus();
+                            setShowToolbarCustomizer(true);
+                          }}
+                          className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 flex items-center justify-center gap-1.5"
+                        >
+                          <Settings2 className="w-3.5 h-3.5 text-[#155DFC]" />
+                          Customize Drawing Toolbar...
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Light / Dark Mode Toggle */}
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className="w-8 h-8 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-amber-300 inline-flex items-center justify-center transition-colors"
+                title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+                aria-label={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              >
+                {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              </button>
+
+              {/* Account / Sign In */}
+              {user ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeAllToolMenus();
+                    setShowLibraryModal(true);
+                  }}
+                  className="w-8 h-8 ml-0.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:ring-2 hover:ring-[#155DFC]/40 rounded-full text-xs font-semibold text-[#142033] dark:text-slate-100 inline-flex items-center justify-center shrink-0 overflow-hidden transition-all"
                   title={`Account: ${user.email || user.displayName || 'Teacher'} (Open Library)`}
                   aria-label="Account and Library"
                 >
@@ -2240,78 +2313,77 @@ export default function App() {
                     <span>{(user.displayName || user.email || 'T').charAt(0).toUpperCase()}</span>
                   )}
                 </button>
-              </div>
-            ) : (
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleSignIn}
+                  className="h-8 px-2.5 ml-0.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-xs font-medium text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                  title="Teacher Google Sign In"
+                  aria-label="Sign In"
+                >
+                  <LogIn className="w-3.5 h-3.5 text-[#155DFC] dark:text-blue-400" />
+                  <span className="hidden lg:inline">Sign In</span>
+                </button>
+              )}
+            </div>
+
+            <div className="h-5 w-[1px] bg-slate-200 dark:bg-slate-700/80 mx-0.5 shrink-0" />
+
+            {/* Classroom & Presentation Actions */}
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
-                onClick={handleSignIn}
-                className="h-8 px-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-xs font-medium text-slate-800 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap"
-                title="Teacher Google Sign In"
-                aria-label="Sign In"
+                onClick={() => {
+                  closeAllToolMenus();
+                  setInitialJoinCode('');
+                  setShowStudentJoinModal(true);
+                }}
+                className="h-8 px-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-xs font-medium text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                title="Join a Teacher's Live Class with Class ID"
+                aria-label="Join Class"
               >
-                <LogIn className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
-                <span className="hidden xl:inline">Sign In</span>
+                <Users className="w-3.5 h-3.5 text-[#155DFC] dark:text-blue-400" />
+                <span className="hidden sm:inline">Join</span>
               </button>
-            )}
 
-            <div className="h-5 w-[1px] bg-slate-200 dark:bg-slate-700 mx-0.5" />
+              <button
+                type="button"
+                onClick={() => {
+                  closeAllToolMenus();
+                  setShowLiveModal(true);
+                }}
+                className={`h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                  isLive
+                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs'
+                    : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100'
+                }`}
+                title={
+                  isLive && teacherClassCode
+                    ? `Broadcasting Live · Class ID ${teacherClassCode}`
+                    : 'Go Live & Share Permanent Class ID'
+                }
+              >
+                <Radio className={`w-3.5 h-3.5 ${isLive ? 'animate-pulse text-white' : 'text-[#155DFC] dark:text-blue-400'}`} />
+                <span>
+                  {isLive && teacherClassCode
+                    ? `Live · ${teacherClassCode}${liveParticipants.length > 0 ? ` (${liveParticipants.length})` : ''}`
+                    : 'Go Live'}
+                </span>
+              </button>
 
-            {/* Student Portal: Join Class */}
-            <button
-              type="button"
-              onClick={() => {
-                closeAllToolMenus();
-                setInitialJoinCode('');
-                setShowStudentJoinModal(true);
-              }}
-              className="h-8 px-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-xs font-medium text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-              title="Join a Teacher's Live Class with Class ID"
-              aria-label="Join Class"
-            >
-              <Users className="w-3.5 h-3.5 text-[#155DFC] dark:text-blue-400" />
-              <span className="hidden lg:inline">Join</span>
-              <span className="hidden 2xl:inline">Class</span>
-            </button>
-
-            {/* Teacher Live Broadcast CTA / Status */}
-            <button
-              type="button"
-              onClick={() => {
-                closeAllToolMenus();
-                setShowLiveModal(true);
-              }}
-              className={`h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
-                isLive
-                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs'
-                  : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100'
-              }`}
-              title={
-                isLive && teacherClassCode
-                  ? `Broadcasting Live · Class ID ${teacherClassCode}`
-                  : 'Go Live & Share Permanent Class ID'
-              }
-            >
-              <Radio className={`w-3.5 h-3.5 ${isLive ? 'animate-pulse text-white' : 'text-[#155DFC] dark:text-blue-400'}`} />
-              <span>
-                {isLive && teacherClassCode
-                  ? `Live · ${teacherClassCode}${liveParticipants.length > 0 ? ` (${liveParticipants.length})` : ''}`
-                  : 'Go Live'}
-              </span>
-            </button>
-
-            {/* Primary Present CTA */}
-            <button
-              type="button"
-              onClick={() => {
-                closeAllToolMenus();
-                setPresentMode(true);
-                setSelectedElementId(null);
-              }}
-              className="h-8 px-2.5 bg-[#155DFC] hover:bg-[#0F4CE0] text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 shadow-xs"
-            >
-              <Presentation className="w-4 h-4" />
-              <span>Present</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => {
+                  closeAllToolMenus();
+                  setPresentMode(true);
+                  setSelectedElementId(null);
+                }}
+                className="h-8 px-3 bg-[#155DFC] hover:bg-[#0F4CE0] text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 shadow-xs"
+              >
+                <Presentation className="w-4 h-4" />
+                <span>Present</span>
+              </button>
+            </div>
           </div>
         </header>
       )}
@@ -2397,7 +2469,15 @@ export default function App() {
                   }}
                   label="Pen"
                   tooltip="Pen & Highlighters (vertical Tool Settings stay open while drawing)"
-                  icon={penType === 'highlighter' ? Highlighter : Pen}
+                  icon={
+                    penType === 'highlighter'
+                      ? Highlighter
+                      : penType === 'calligraphy'
+                        ? Feather
+                        : penType === 'chalk'
+                          ? Pencil
+                          : Pen
+                  }
                 />
               );
             case 'eraser':
@@ -2500,39 +2580,112 @@ export default function App() {
                     tooltip="Categorized Shapes & Lines"
                     icon={Shapes}
                   />
-                  {showShapeMenu && (
-                    <div
-                      className={`absolute ${shapeMenuPosClass} w-64 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-3 z-50 space-y-3 max-h-[70vh] overflow-y-auto`}
-                    >
-                      {SHAPE_CATEGORIES.map((group) => (
-                        <div key={group.category}>
-                          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 px-2 mb-1">
-                            {group.category}
-                          </div>
-                          <div className="space-y-1">
-                            {group.items.map((opt) => (
-                              <button
-                                key={opt.kind}
-                                type="button"
-                                onClick={() => {
-                                  setShapeKind(opt.kind);
-                                  setToolMode('shape');
-                                  setShowShapeMenu(false);
-                                }}
-                                className={`w-full text-left px-3 py-2 rounded-xl text-sm font-medium ${
-                                  shapeKind === opt.kind && toolMode === 'shape'
-                                    ? 'bg-blue-700 text-white'
-                                    : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
-                                }`}
-                              >
-                                {opt.label}
-                              </button>
-                            ))}
-                          </div>
+                  {showShapeMenu && (() => {
+                    const allExpanded = SHAPE_CATEGORIES.every(
+                      (g) => expandedShapeCats[g.category] ?? true,
+                    );
+                    return (
+                      <div
+                        onPointerDown={(e) => e.stopPropagation()}
+                        className={`absolute ${shapeMenuPosClass} w-[336px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-2.5 z-50 space-y-2 max-h-[72vh] overflow-y-auto`}
+                      >
+                        <div className="flex items-center justify-between px-1.5 pb-1.5 border-b border-slate-200/80 dark:border-slate-800">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                            Shapes & Objects
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextVal = !allExpanded;
+                              const nextState: Record<string, boolean> = {};
+                              for (const g of SHAPE_CATEGORIES) {
+                                nextState[g.category] = nextVal;
+                              }
+                              setExpandedShapeCats(nextState);
+                            }}
+                            className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline px-1.5 py-0.5 rounded"
+                          >
+                            {allExpanded ? 'Collapse all' : 'Expand all'}
+                          </button>
                         </div>
-                      ))}
-                    </div>
-                  )}
+
+                        {SHAPE_CATEGORIES.map((group) => {
+                          const isOpen = expandedShapeCats[group.category] ?? true;
+                          const hasActiveChild =
+                            toolMode === 'shape' &&
+                            group.items.some((item) => item.kind === shapeKind);
+                          return (
+                            <div
+                              key={group.category}
+                              className="rounded-xl border border-slate-200/70 dark:border-slate-800/90 bg-slate-50/50 dark:bg-slate-950/40 overflow-hidden"
+                            >
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedShapeCats((prev) => ({
+                                    ...prev,
+                                    [group.category]: !isOpen,
+                                  }))
+                                }
+                                className="w-full flex items-center justify-between px-2.5 py-1.5 text-left hover:bg-slate-100/80 dark:hover:bg-slate-800/70 transition-colors"
+                              >
+                                <span className="flex items-center gap-1.5">
+                                  {isOpen ? (
+                                    <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                  ) : (
+                                    <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                  )}
+                                  <span
+                                    className={`text-[11px] font-bold uppercase tracking-wider ${
+                                      hasActiveChild
+                                        ? 'text-blue-600 dark:text-blue-400'
+                                        : 'text-slate-600 dark:text-slate-300'
+                                    }`}
+                                  >
+                                    {group.category}
+                                  </span>
+                                </span>
+                                <span className="text-[10px] font-mono-math text-slate-400">
+                                  {group.items.length}
+                                </span>
+                              </button>
+
+                              {isOpen && (
+                                <div className="p-1.5 pt-0.5 grid grid-cols-2 gap-1">
+                                  {group.items.map((opt) => {
+                                    const isSelected =
+                                      shapeKind === opt.kind && toolMode === 'shape';
+                                    return (
+                                      <button
+                                        key={opt.kind}
+                                        type="button"
+                                        onClick={() => {
+                                          setShapeKind(opt.kind);
+                                          setToolMode('shape');
+                                          setShowShapeMenu(false);
+                                        }}
+                                        className={`w-full text-left px-2 py-1.5 rounded-lg text-xs font-medium flex items-center gap-2 transition-colors ${
+                                          isSelected
+                                            ? 'bg-blue-700 text-white shadow-2xs'
+                                            : 'text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800'
+                                        }`}
+                                        title={opt.label}
+                                      >
+                                        <span className="w-4.5 h-4.5 flex items-center justify-center shrink-0">
+                                          <ShapeMenuGlyph kind={opt.kind} />
+                                        </span>
+                                        <span className="truncate">{opt.label}</span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
                 </div>
               );
             case 'text':
@@ -3403,6 +3556,16 @@ export default function App() {
                   penSize={penSize}
                   eraserSize={eraserSize}
                   shapeKind={shapeKind}
+                  axesDefaultStep={axesDefaultStep}
+                  axesDefaultShowGrid={axesDefaultShowGrid}
+                  defaultShowTransversal={defaultShowTransversal}
+                  defaultTransversalAngle={defaultTransversalAngle}
+                  defaultAngleMeasure={defaultAngleMeasure}
+                  defaultShowAngleMeasure={defaultShowAngleMeasure}
+                  defaultGridRows={defaultGridRows}
+                  defaultGridCols={defaultGridCols}
+                  defaultFractionNum={defaultFractionNum}
+                  defaultFractionDen={defaultFractionDen}
                   gestureSettings={gestureSettings}
                   readOnly={isReadOnlyLink}
                   onChangeSlide={handleSlideChange}
@@ -3679,6 +3842,283 @@ export default function App() {
                             })}
                           </div>
 
+                          {toolMode === 'shape' &&
+                            (shapeKind === 'axes' ||
+                              shapeKind === 'quadrant-1' ||
+                              shapeKind === 'number-line') && (
+                              <>
+                                <div
+                                  className={
+                                    isHorizontalSettings
+                                      ? 'w-[1px] h-7 bg-slate-200 dark:bg-slate-700 shrink-0'
+                                      : 'w-11 h-[1px] bg-slate-200 dark:bg-slate-700'
+                                  }
+                                />
+                                <div
+                                  className={
+                                    isHorizontalSettings
+                                      ? 'flex items-center gap-1 shrink-0'
+                                      : 'flex flex-col items-center gap-1 w-full'
+                                  }
+                                >
+                                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                    Scale
+                                  </span>
+                                  <div className={isHorizontalSettings ? 'flex items-center gap-1' : 'grid grid-cols-2 gap-1 w-full'}>
+                                    {[1, 2, 5, 10].map((stepVal) => (
+                                      <button
+                                        key={stepVal}
+                                        type="button"
+                                        onClick={() => setAxesDefaultStep(stepVal)}
+                                        className={`h-6 px-1.5 rounded-md text-[11px] font-mono-math transition-colors ${
+                                          axesDefaultStep === stepVal
+                                            ? 'bg-[#155DFC] text-white'
+                                            : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
+                                        }`}
+                                        title={`Count by ${stepVal}s`}
+                                      >
+                                        {stepVal}
+                                      </button>
+                                    ))}
+                                  </div>
+                                  {(shapeKind === 'axes' || shapeKind === 'quadrant-1') && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setAxesDefaultShowGrid((g) => !g)}
+                                      className={`h-6 ${
+                                        isHorizontalSettings ? 'px-2' : 'w-full'
+                                      } rounded-md text-[10px] font-semibold transition-colors ${
+                                        axesDefaultShowGrid
+                                          ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-400/60'
+                                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-transparent'
+                                      }`}
+                                      title="Include grid background on coordinate plane"
+                                    >
+                                      Grid {axesDefaultShowGrid ? 'On' : 'Off'}
+                                    </button>
+                                  )}
+                                </div>
+                              </>
+                            )}
+
+                          {toolMode === 'shape' && shapeKind === 'parallel-lines' && (
+                            <>
+                              <div
+                                className={
+                                  isHorizontalSettings
+                                    ? 'w-[1px] h-7 bg-slate-200 dark:bg-slate-700 shrink-0'
+                                    : 'w-11 h-[1px] bg-slate-200 dark:bg-slate-700'
+                                }
+                              />
+                              <div
+                                className={
+                                  isHorizontalSettings
+                                    ? 'flex items-center gap-1.5 shrink-0'
+                                    : 'flex flex-col items-center gap-1 w-full'
+                                }
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => setDefaultShowTransversal((v) => !v)}
+                                  className={`h-6 ${
+                                    isHorizontalSettings ? 'px-2' : 'w-full'
+                                  } rounded-md text-[10px] font-semibold transition-colors ${
+                                    defaultShowTransversal
+                                      ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-400/60'
+                                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-transparent'
+                                  }`}
+                                  title="Include intersecting transversal line"
+                                >
+                                  Transv {defaultShowTransversal ? 'On' : 'Off'}
+                                </button>
+                                {defaultShowTransversal && (
+                                  <div className="flex items-center gap-1">
+                                    <span className="text-[10px] font-semibold text-slate-400">∠</span>
+                                    <input
+                                      type="number"
+                                      min={15}
+                                      max={165}
+                                      value={defaultTransversalAngle}
+                                      onChange={(e) => {
+                                        const val = Number(e.target.value);
+                                        if (Number.isFinite(val)) {
+                                          setDefaultTransversalAngle(Math.max(15, Math.min(165, val)));
+                                        }
+                                      }}
+                                      className="w-11 h-6 px-1 rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-[11px] font-mono-math text-center text-slate-800 dark:text-slate-100"
+                                      title="Transversal intersection angle (degrees)"
+                                    />
+                                  </div>
+                                )}
+                              </div>
+                            </>
+                          )}
+
+                          {toolMode === 'shape' && shapeKind === 'angle-acute' && (
+                            <>
+                              <div
+                                className={
+                                  isHorizontalSettings
+                                    ? 'w-[1px] h-7 bg-slate-200 dark:bg-slate-700 shrink-0'
+                                    : 'w-11 h-[1px] bg-slate-200 dark:bg-slate-700'
+                                }
+                              />
+                              <div
+                                className={
+                                  isHorizontalSettings
+                                    ? 'flex items-center gap-1.5 shrink-0'
+                                    : 'flex flex-col items-center gap-1 w-full'
+                                }
+                              >
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                  Angle
+                                </span>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={355}
+                                  value={defaultAngleMeasure}
+                                  onChange={(e) => {
+                                    const val = Number(e.target.value);
+                                    if (Number.isFinite(val)) {
+                                      setDefaultAngleMeasure(Math.max(1, Math.min(355, val)));
+                                    }
+                                  }}
+                                  className="w-12 h-6 px-1 rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-[11px] font-mono-math text-center text-slate-800 dark:text-slate-100"
+                                  title="Angle measure in degrees"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => setDefaultShowAngleMeasure((v) => !v)}
+                                  className={`h-6 ${
+                                    isHorizontalSettings ? 'px-2' : 'w-full'
+                                  } rounded-md text-[10px] font-semibold transition-colors ${
+                                    defaultShowAngleMeasure
+                                      ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-400/60'
+                                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-transparent'
+                                  }`}
+                                  title="Show or hide angle degree measure"
+                                >
+                                  Label {defaultShowAngleMeasure ? 'On' : 'Off'}
+                                </button>
+                              </div>
+                            </>
+                          )}
+
+                          {toolMode === 'shape' && shapeKind === 'grid-box' && (
+                            <>
+                              <div
+                                className={
+                                  isHorizontalSettings
+                                    ? 'w-[1px] h-7 bg-slate-200 dark:bg-slate-700 shrink-0'
+                                    : 'w-11 h-[1px] bg-slate-200 dark:bg-slate-700'
+                                }
+                              />
+                              <div
+                                className={
+                                  isHorizontalSettings
+                                    ? 'flex items-center gap-1.5 shrink-0'
+                                    : 'flex flex-col items-center gap-1 w-full'
+                                }
+                              >
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                  Grid
+                                </span>
+                                <div className="flex items-center gap-1">
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={12}
+                                    value={defaultGridRows}
+                                    onChange={(e) => {
+                                      const val = Math.round(Number(e.target.value));
+                                      if (Number.isFinite(val)) {
+                                        setDefaultGridRows(Math.max(1, Math.min(12, val)));
+                                      }
+                                    }}
+                                    className="w-9 h-6 px-1 rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-[11px] font-mono-math text-center text-slate-800 dark:text-slate-100"
+                                    title="Number of rows"
+                                  />
+                                  <span className="text-[10px] text-slate-400">×</span>
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={12}
+                                    value={defaultGridCols}
+                                    onChange={(e) => {
+                                      const val = Math.round(Number(e.target.value));
+                                      if (Number.isFinite(val)) {
+                                        setDefaultGridCols(Math.max(1, Math.min(12, val)));
+                                      }
+                                    }}
+                                    className="w-9 h-6 px-1 rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-[11px] font-mono-math text-center text-slate-800 dark:text-slate-100"
+                                    title="Number of columns"
+                                  />
+                                </div>
+                              </div>
+                            </>
+                          )}
+
+                          {toolMode === 'shape' && shapeKind === 'fraction-bar' && (
+                            <>
+                              <div
+                                className={
+                                  isHorizontalSettings
+                                    ? 'w-[1px] h-7 bg-slate-200 dark:bg-slate-700 shrink-0'
+                                    : 'w-11 h-[1px] bg-slate-200 dark:bg-slate-700'
+                                }
+                              />
+                              <div
+                                className={
+                                  isHorizontalSettings
+                                    ? 'flex items-center gap-1.5 shrink-0'
+                                    : 'flex flex-col items-center gap-1 w-full'
+                                }
+                              >
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                  Frac
+                                </span>
+                                <div className="flex items-center gap-1">
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={defaultFractionDen}
+                                    value={defaultFractionNum}
+                                    onChange={(e) => {
+                                      const val = Math.round(Number(e.target.value));
+                                      if (Number.isFinite(val)) {
+                                        setDefaultFractionNum(
+                                          Math.max(0, Math.min(defaultFractionDen, val)),
+                                        );
+                                      }
+                                    }}
+                                    className="w-9 h-6 px-1 rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-[11px] font-mono-math text-center text-slate-800 dark:text-slate-100"
+                                    title="Numerator (shaded parts)"
+                                  />
+                                  <span className="text-xs font-bold text-slate-400">/</span>
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={16}
+                                    value={defaultFractionDen}
+                                    onChange={(e) => {
+                                      const val = Math.round(Number(e.target.value));
+                                      if (Number.isFinite(val)) {
+                                        const clampedDen = Math.max(1, Math.min(16, val));
+                                        setDefaultFractionDen(clampedDen);
+                                        if (defaultFractionNum > clampedDen) {
+                                          setDefaultFractionNum(clampedDen);
+                                        }
+                                      }
+                                    }}
+                                    className="w-9 h-6 px-1 rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-[11px] font-mono-math text-center text-slate-800 dark:text-slate-100"
+                                    title="Denominator (total equal parts)"
+                                  />
+                                </div>
+                              </div>
+                            </>
+                          )}
+
                           <div
                             className={
                               isHorizontalSettings
@@ -3951,7 +4391,13 @@ export default function App() {
               <ShapeInspectorBar
                 shape={selectedElement}
                 isDark={theme === 'dark'}
-                onChange={(patch) =>
+                onChange={(patch, pushUndo = true) => {
+                  if (patch.axesStep !== undefined && Number.isFinite(patch.axesStep) && patch.axesStep > 0) {
+                    setAxesDefaultStep(patch.axesStep);
+                  }
+                  if (patch.axesShowGrid !== undefined) {
+                    setAxesDefaultShowGrid(patch.axesShowGrid);
+                  }
                   handleSlideChange(
                     (prev) => ({
                       ...prev,
@@ -3961,9 +4407,9 @@ export default function App() {
                           : el,
                       ),
                     }),
-                    true,
-                  )
-                }
+                    pushUndo,
+                  );
+                }}
               />
             )}
 
@@ -5153,19 +5599,45 @@ function ShapeInspectorBar({
 }: {
   shape: ShapeElement;
   isDark?: boolean;
-  onChange: (patch: Partial<ShapeElement>) => void;
+  onChange: (patch: Partial<ShapeElement>, pushUndo?: boolean) => void;
 }) {
   const isLine = isLineShapeKind(shape.shapeKind);
-  const lineStyle = shape.lineStyle || (shape.dashed || shape.shapeKind === 'dashed-line' ? 'dashed' : 'solid');
+  const canFill =
+    !isLine &&
+    ![
+      'axes',
+      'quadrant-1',
+      'number-line',
+      'perpendicular',
+      'parallel-lines',
+      'angle-acute',
+      'parabola',
+      'abs-v',
+      'sine-wave',
+      'cos-wave',
+      'brace-left',
+    ].includes(shape.shapeKind);
+  const lineStyle =
+    shape.lineStyle ||
+    (shape.shapeKind === 'dotted-line'
+      ? 'dotted'
+      : shape.dashed || shape.shapeKind === 'dashed-line'
+        ? 'dashed'
+        : 'solid');
   const startArrow = shape.startArrow ?? shape.shapeKind === 'double-arrow';
   const endArrow = shape.endArrow ?? (shape.shapeKind === 'arrow' || shape.shapeKind === 'double-arrow');
   const lineLength = Math.round(Math.hypot(shape.w, shape.h));
   const lineAngle = Math.round((Math.atan2(-shape.h, shape.w) * 180) / Math.PI);
+  const hasPushedOpacityUndoRef = useRef(false);
+
+  const resolvedFill = resolveShapeFill(shape.fillColor, shape.fillOpacity, isDark);
+  const hasFillColor = shape.fillColor !== 'transparent' && resolvedFill.color !== 'transparent';
+  const fillOpacityPct = hasFillColor ? Math.round(resolvedFill.opacity * 100) : 0;
 
   return (
     <div
       onPointerDown={(e) => e.stopPropagation()}
-      className="absolute top-3 right-3 z-20 bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-lg px-4 py-2 flex flex-wrap items-center gap-2.5 text-sm max-w-[880px]"
+      className="absolute top-3 right-3 z-20 bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-lg px-4 py-2 flex flex-wrap items-center gap-2.5 text-sm max-w-[920px]"
     >
       {/* Outline Color */}
       <div className="flex items-center gap-1.5">
@@ -5194,31 +5666,381 @@ function ShapeInspectorBar({
         />
       </div>
 
-      {/* Fill Color (for 2D Shapes) */}
-      {!isLine && (
+      {/* Fill Color & Opacity (for Fillable 2D Shapes) */}
+      {canFill && (
         <>
           <div className="h-5 w-[1px] bg-slate-200 dark:bg-slate-700" />
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 mr-0.5">Fill:</span>
-            {SHAPE_FILLS.map((f) => (
-              <button
-                key={f.label}
-                type="button"
-                onClick={() => onChange({ fillColor: f.value })}
-                style={{
-                  backgroundColor: f.value === 'transparent' ? (isDark ? '#1E293B' : '#F8FAFC') : f.value,
+            {SHAPE_FILLS.map((f) => {
+              const isSelected =
+                f.value === 'transparent'
+                  ? !hasFillColor
+                  : hasFillColor && resolvedFill.hex === f.value.toUpperCase();
+              return (
+                <button
+                  key={f.label}
+                  type="button"
+                  onClick={() => {
+                    if (f.value === 'transparent') {
+                      onChange({ fillColor: 'transparent' });
+                    } else {
+                      const nextOpacity =
+                        hasFillColor && resolvedFill.opacity > 0 ? resolvedFill.opacity : 1;
+                      onChange({ fillColor: f.value, fillOpacity: nextOpacity });
+                    }
+                  }}
+                  style={{
+                    backgroundColor: f.value === 'transparent' ? (isDark ? '#1E293B' : '#F8FAFC') : f.value,
+                  }}
+                  className={`w-6 h-6 rounded border text-xs flex items-center justify-center ${
+                    isSelected ? 'ring-2 ring-blue-600 ring-offset-1 dark:ring-offset-slate-900' : 'border-slate-300 dark:border-slate-600'
+                  }`}
+                  title={`Fill: ${f.label}`}
+                >
+                  {f.value === 'transparent' ? '∅' : ''}
+                </button>
+              );
+            })}
+            <input
+              type="color"
+              value={hasFillColor ? resolvedFill.hex : shape.strokeColor}
+              onChange={(e) => {
+                const nextOpacity =
+                  hasFillColor && resolvedFill.opacity > 0 ? resolvedFill.opacity : 1;
+                onChange({ fillColor: e.target.value, fillOpacity: nextOpacity });
+              }}
+              className="w-6 h-6 rounded cursor-pointer border border-slate-300 dark:border-slate-600"
+              title="Custom fill color"
+            />
+            <div
+              className="flex items-center gap-1.5 pl-1.5 ml-0.5 border-l border-slate-200 dark:border-slate-700"
+              title="Adjust how solid vs see-through the shape fill is"
+            >
+              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                Opacity
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={fillOpacityPct}
+                onPointerDown={() => {
+                  hasPushedOpacityUndoRef.current = false;
                 }}
-                className={`w-6 h-6 rounded border text-xs flex items-center justify-center ${
-                  shape.fillColor === f.value ? 'ring-2 ring-blue-600 ring-offset-1 dark:ring-offset-slate-900' : 'border-slate-300 dark:border-slate-600'
-                }`}
-                title={`Fill: ${f.label}`}
-              >
-                {f.value === 'transparent' ? '∅' : ''}
-              </button>
-            ))}
+                onTouchStart={() => {
+                  hasPushedOpacityUndoRef.current = false;
+                }}
+                onChange={(e) => {
+                  const pct = Math.max(0, Math.min(100, Number(e.target.value)));
+                  const pushUndo = !hasPushedOpacityUndoRef.current;
+                  hasPushedOpacityUndoRef.current = true;
+                  if (!hasFillColor && pct > 0) {
+                    onChange({ fillColor: shape.strokeColor, fillOpacity: pct / 100 }, pushUndo);
+                  } else {
+                    onChange({ fillOpacity: pct / 100 }, pushUndo);
+                  }
+                }}
+                className="w-20 accent-[#155DFC] cursor-pointer"
+                aria-label="Shape fill opacity"
+              />
+              <span className="w-8 text-right text-[11px] font-mono-math tabular-nums text-slate-600 dark:text-slate-300">
+                {fillOpacityPct}%
+              </span>
+            </div>
           </div>
         </>
       )}
+
+      {/* Coordinate Plane & Number Line Scale / Grid Settings */}
+      {(shape.shapeKind === 'axes' ||
+        shape.shapeKind === 'quadrant-1' ||
+        shape.shapeKind === 'number-line') && (() => {
+        const currentStep = shape.axesStep ?? 1;
+        const showGrid = shape.axesShowGrid ?? true;
+        const supportsGrid = shape.shapeKind === 'axes' || shape.shapeKind === 'quadrant-1';
+        return (
+          <>
+            <div className="h-5 w-[1px] bg-slate-200 dark:bg-slate-700" />
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                Scale:
+              </span>
+              {[1, 2, 5, 10].map((stepOpt) => (
+                <button
+                  key={stepOpt}
+                  type="button"
+                  onClick={() => onChange({ axesStep: stepOpt })}
+                  className={`px-2 py-1 rounded-lg font-mono-math text-xs transition-colors ${
+                    currentStep === stepOpt
+                      ? 'bg-blue-700 text-white'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
+                  }`}
+                  title={`Count axis by ${stepOpt}s`}
+                >
+                  {stepOpt}
+                </button>
+              ))}
+              <input
+                type="number"
+                min={0.1}
+                step="any"
+                value={currentStep}
+                onChange={(e) => {
+                  const val = parseFloat(e.target.value);
+                  if (Number.isFinite(val) && val > 0) {
+                    onChange({ axesStep: val });
+                  }
+                }}
+                className="w-14 h-7 px-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs font-mono-math text-slate-800 dark:text-slate-100 focus:outline-none focus:border-blue-600"
+                title="Custom axis scale step (e.g. 0.5, 3, 20, 50, 100)"
+                aria-label="Custom axis scale step"
+              />
+            </div>
+
+            {supportsGrid && (
+              <>
+                <div className="h-5 w-[1px] bg-slate-200 dark:bg-slate-700" />
+                <button
+                  type="button"
+                  onClick={() => onChange({ axesShowGrid: !showGrid })}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
+                    showGrid
+                      ? 'bg-blue-700 text-white border-blue-700'
+                      : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700'
+                  }`}
+                  title="Toggle coordinate grid background"
+                >
+                  Grid: {showGrid ? 'On' : 'Off'}
+                </button>
+              </>
+            )}
+          </>
+        );
+      })()}
+
+      {/* Parallel Lines + Transversal Settings */}
+      {shape.shapeKind === 'parallel-lines' && (() => {
+        const showTrans = shape.showTransversal ?? false;
+        const transAngle = shape.transversalAngle ?? 65;
+        return (
+          <>
+            <div className="h-5 w-[1px] bg-slate-200 dark:bg-slate-700" />
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onChange({ showTransversal: !showTrans })}
+                className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
+                  showTrans
+                    ? 'bg-blue-700 text-white border-blue-700'
+                    : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700'
+                }`}
+                title="Toggle intersecting transversal line"
+              >
+                Transversal: {showTrans ? 'On' : 'Off'}
+              </button>
+              {showTrans && (
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    Angle:
+                  </span>
+                  <input
+                    type="range"
+                    min={15}
+                    max={165}
+                    step={1}
+                    value={transAngle}
+                    onChange={(e) => onChange({ transversalAngle: Number(e.target.value) })}
+                    className="w-24 accent-[#155DFC] cursor-pointer"
+                    aria-label="Transversal intersection angle"
+                  />
+                  <input
+                    type="number"
+                    min={15}
+                    max={165}
+                    value={transAngle}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      if (Number.isFinite(val)) {
+                        onChange({ transversalAngle: Math.max(15, Math.min(165, val)) });
+                      }
+                    }}
+                    className="w-14 h-7 px-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs font-mono-math text-slate-800 dark:text-slate-100"
+                    aria-label="Transversal angle degrees"
+                  />
+                  <span className="text-xs text-slate-400">°</span>
+                </div>
+              )}
+            </div>
+          </>
+        );
+      })()}
+
+      {/* Angle Creator Measure & Label Settings */}
+      {shape.shapeKind === 'angle-acute' && (() => {
+        const measure = shape.angleMeasure ?? 45;
+        const showLabel = shape.showAngleMeasure ?? true;
+        return (
+          <>
+            <div className="h-5 w-[1px] bg-slate-200 dark:bg-slate-700" />
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                Angle:
+              </span>
+              {[30, 45, 60, 90, 120].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => onChange({ angleMeasure: preset })}
+                  className={`px-2 py-1 rounded-lg font-mono-math text-xs transition-colors ${
+                    Math.abs(measure - preset) < 0.01
+                      ? 'bg-blue-700 text-white'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  {preset}°
+                </button>
+              ))}
+              <input
+                type="range"
+                min={1}
+                max={355}
+                step={1}
+                value={measure}
+                onChange={(e) => onChange({ angleMeasure: Number(e.target.value) })}
+                className="w-24 accent-[#155DFC] cursor-pointer"
+                aria-label="Angle measure slider"
+              />
+              <input
+                type="number"
+                min={1}
+                max={355}
+                step="any"
+                value={measure}
+                onChange={(e) => {
+                  const val = parseFloat(e.target.value);
+                  if (Number.isFinite(val)) {
+                    onChange({ angleMeasure: Math.max(1, Math.min(355, val)) });
+                  }
+                }}
+                className="w-14 h-7 px-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs font-mono-math text-slate-800 dark:text-slate-100"
+                aria-label="Angle measure degrees"
+              />
+              <button
+                type="button"
+                onClick={() => onChange({ showAngleMeasure: !showLabel })}
+                className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
+                  showLabel
+                    ? 'bg-blue-700 text-white border-blue-700'
+                    : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700'
+                }`}
+                title="Show or hide angle degree measure"
+              >
+                Measure: {showLabel ? 'Shown' : 'Hidden'}
+              </button>
+            </div>
+          </>
+        );
+      })()}
+
+      {/* Area Grid Rows & Columns Settings */}
+      {shape.shapeKind === 'grid-box' && (() => {
+        const rows = Math.max(1, Math.min(12, Math.round(shape.gridRows ?? 3)));
+        const cols = Math.max(1, Math.min(12, Math.round(shape.gridCols ?? 3)));
+        return (
+          <>
+            <div className="h-5 w-[1px] bg-slate-200 dark:bg-slate-700" />
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                Rows:
+              </span>
+              <input
+                type="number"
+                min={1}
+                max={12}
+                value={rows}
+                onChange={(e) => {
+                  const val = Math.round(Number(e.target.value));
+                  if (Number.isFinite(val)) {
+                    onChange({ gridRows: Math.max(1, Math.min(12, val)) });
+                  }
+                }}
+                className="w-14 h-7 px-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs font-mono-math text-slate-800 dark:text-slate-100"
+                aria-label="Area grid rows"
+              />
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                Cols:
+              </span>
+              <input
+                type="number"
+                min={1}
+                max={12}
+                value={cols}
+                onChange={(e) => {
+                  const val = Math.round(Number(e.target.value));
+                  if (Number.isFinite(val)) {
+                    onChange({ gridCols: Math.max(1, Math.min(12, val)) });
+                  }
+                }}
+                className="w-14 h-7 px-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs font-mono-math text-slate-800 dark:text-slate-100"
+                aria-label="Area grid columns"
+              />
+            </div>
+          </>
+        );
+      })()}
+
+      {/* Fraction Bar Numerator & Denominator Settings */}
+      {shape.shapeKind === 'fraction-bar' && (() => {
+        const den = Math.max(1, Math.min(16, Math.round(shape.fractionDen ?? 4)));
+        const num = Math.max(0, Math.min(den, Math.round(shape.fractionNum ?? 1)));
+        return (
+          <>
+            <div className="h-5 w-[1px] bg-slate-200 dark:bg-slate-700" />
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                Fraction:
+              </span>
+              <input
+                type="number"
+                min={0}
+                max={den}
+                value={num}
+                onChange={(e) => {
+                  const val = Math.round(Number(e.target.value));
+                  if (Number.isFinite(val)) {
+                    onChange({ fractionNum: Math.max(0, Math.min(den, val)) });
+                  }
+                }}
+                className="w-12 h-7 px-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs font-mono-math text-center text-slate-800 dark:text-slate-100"
+                title="Numerator (shaded parts)"
+                aria-label="Fraction bar numerator"
+              />
+              <span className="text-sm font-bold text-slate-400">/</span>
+              <input
+                type="number"
+                min={1}
+                max={16}
+                value={den}
+                onChange={(e) => {
+                  const val = Math.round(Number(e.target.value));
+                  if (Number.isFinite(val)) {
+                    const nextDen = Math.max(1, Math.min(16, val));
+                    onChange({
+                      fractionDen: nextDen,
+                      fractionNum: Math.min(num, nextDen),
+                    });
+                  }
+                }}
+                className="w-12 h-7 px-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs font-mono-math text-center text-slate-800 dark:text-slate-100"
+                title="Denominator (total parts)"
+                aria-label="Fraction bar denominator"
+              />
+            </div>
+          </>
+        );
+      })()}
 
       <div className="h-5 w-[1px] bg-slate-200 dark:bg-slate-700" />
 
@@ -5408,4 +6230,182 @@ function ToolButton({
     </button>
   );
 }
+
+function ShapeMenuGlyph({ kind }: { kind: ShapeKind }) {
+  return (
+    <svg
+      viewBox="0 0 18 18"
+      className="w-4 h-4 shrink-0"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.6}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      {kind === 'line' && <line x1="3" y1="14" x2="15" y2="4" />}
+      {kind === 'arrow' && (
+        <>
+          <line x1="3" y1="14" x2="14" y2="4" />
+          <polyline points="9,4 14,4 14,9" />
+        </>
+      )}
+      {kind === 'double-arrow' && (
+        <>
+          <line x1="3" y1="9" x2="15" y2="9" />
+          <polyline points="6,6 3,9 6,12" />
+          <polyline points="12,6 15,9 12,12" />
+        </>
+      )}
+      {kind === 'dashed-line' && (
+        <line x1="2.5" y1="9" x2="15.5" y2="9" strokeDasharray="3 2.5" />
+      )}
+      {kind === 'dotted-line' && (
+        <line x1="2.5" y1="9" x2="15.5" y2="9" strokeDasharray="1 3" />
+      )}
+      {kind === 'perpendicular' && (
+        <>
+          <line x1="2.5" y1="14.5" x2="15.5" y2="14.5" />
+          <line x1="9" y1="3" x2="9" y2="14.5" />
+          <polyline points="9,11 12.5,11 12.5,14.5" strokeWidth={1.2} />
+        </>
+      )}
+      {kind === 'parallel-lines' && (
+        <>
+          <line x1="2.5" y1="6" x2="15.5" y2="6" />
+          <line x1="2.5" y1="12" x2="15.5" y2="12" />
+          <polyline points="8,4.2 10.2,6 8,7.8" strokeWidth={1.2} />
+          <polyline points="8,10.2 10.2,12 8,13.8" strokeWidth={1.2} />
+        </>
+      )}
+      {kind === 'angle-acute' && (
+        <>
+          <polyline points="13.5,4 3.5,14 15,14" />
+          <path d="M 9,14 A 5.5 5.5 0 0 0 7.4,10.1" strokeWidth={1.2} />
+        </>
+      )}
+      {kind === 'rect' && <rect x="2.5" y="4" width="13" height="10" rx="1" />}
+      {kind === 'rounded-rect' && <rect x="2.5" y="4" width="13" height="10" rx="3.5" />}
+      {kind === 'circle' && <circle cx="9" cy="9" r="6" />}
+      {kind === 'semicircle' && <path d="M 2.5,13 A 6.5 6.5 0 0 1 15.5,13 Z" />}
+      {kind === 'triangle' && <polygon points="9,3 2.5,15 15.5,15" />}
+      {kind === 'right-triangle' && (
+        <>
+          <polygon points="3,3 3,15 15,15" />
+          <polyline points="3,12 6,12 6,15" strokeWidth={1.2} />
+        </>
+      )}
+      {kind === 'diamond' && <polygon points="9,2.5 15.5,9 9,15.5 2.5,9" />}
+      {kind === 'parallelogram' && <polygon points="5,4 15.5,4 13,14 2.5,14" />}
+      {kind === 'trapezoid' && <polygon points="5,4 13,4 15.5,14 2.5,14" />}
+      {kind === 'pentagon' && <polygon points="9,2.5 15.2,7 12.8,14.5 5.2,14.5 2.8,7" />}
+      {kind === 'hexagon' && <polygon points="9,2.5 14.6,5.8 14.6,12.2 9,15.5 3.4,12.2 3.4,5.8" />}
+      {kind === 'octagon' && (
+        <polygon points="6.5,2.5 11.5,2.5 15.5,6.5 15.5,11.5 11.5,15.5 6.5,15.5 2.5,11.5 2.5,6.5" />
+      )}
+      {kind === 'cube' && (
+        <>
+          <rect x="2.5" y="6" width="9.5" height="9.5" />
+          <polyline points="2.5,6 6,2.5 15.5,2.5 15.5,12 12,15.5" />
+          <line x1="12" y1="6" x2="15.5" y2="2.5" />
+        </>
+      )}
+      {kind === 'cylinder' && (
+        <>
+          <ellipse cx="9" cy="4.8" rx="5.5" ry="2.3" />
+          <line x1="3.5" y1="4.8" x2="3.5" y2="13.2" />
+          <line x1="14.5" y1="4.8" x2="14.5" y2="13.2" />
+          <path d="M 3.5,13.2 A 5.5 2.3 0 0 0 14.5,13.2" />
+        </>
+      )}
+      {kind === 'cone' && (
+        <>
+          <line x1="9" y1="2.5" x2="3.5" y2="13.5" />
+          <line x1="9" y1="2.5" x2="14.5" y2="13.5" />
+          <path d="M 3.5,13.5 A 5.5 2.2 0 0 0 14.5,13.5" />
+        </>
+      )}
+      {kind === 'sphere' && (
+        <>
+          <circle cx="9" cy="9" r="6" />
+          <path d="M 3,9 A 6 2 0 0 0 15,9" />
+          <path d="M 3,9 A 6 2 0 0 1 15,9" strokeDasharray="2 2" opacity={0.6} />
+        </>
+      )}
+      {kind === 'pyramid' && (
+        <>
+          <polygon points="9,2.5 2.5,13.5 11,15.5 15.5,12" />
+          <line x1="9" y1="2.5" x2="11" y2="15.5" />
+        </>
+      )}
+      {kind === 'triangular-prism' && (
+        <>
+          <polygon points="5.5,5.5 2.5,14.5 9.5,14.5" />
+          <polyline points="5.5,5.5 11.5,3 15.5,12 9.5,14.5" />
+        </>
+      )}
+      {kind === 'axes' && (
+        <>
+          <line x1="2.5" y1="9" x2="15.5" y2="9" />
+          <line x1="9" y1="2.5" x2="9" y2="15.5" />
+        </>
+      )}
+      {kind === 'quadrant-1' && (
+        <>
+          <polyline points="4,2.5 4,14 15.5,14" />
+          <line x1="4" y1="10" x2="14" y2="10" strokeWidth={1} opacity={0.45} />
+          <line x1="8" y1="4" x2="8" y2="14" strokeWidth={1} opacity={0.45} />
+        </>
+      )}
+      {kind === 'number-line' && (
+        <>
+          <line x1="2.5" y1="9" x2="15.5" y2="9" />
+          <line x1="5.5" y1="7" x2="5.5" y2="11" />
+          <line x1="9" y1="6.5" x2="9" y2="11.5" />
+          <line x1="12.5" y1="7" x2="12.5" y2="11" />
+        </>
+      )}
+      {kind === 'parabola' && <path d="M 3.5,3.5 Q 9,23 14.5,3.5" />}
+      {kind === 'abs-v' && <polyline points="3.5,4 9,14.5 14.5,4" />}
+      {kind === 'sine-wave' && <path d="M 2,9 Q 5.5,2 9,9 T 16,9" />}
+      {kind === 'cos-wave' && <path d="M 2,4 C 5,4 5.5,14 9,14 C 12.5,14 13,4 16,4" />}
+      {kind === 'venn-2' && (
+        <>
+          <circle cx="6.8" cy="9" r="4.5" />
+          <circle cx="11.2" cy="9" r="4.5" />
+        </>
+      )}
+      {kind === 'star' && (
+        <polygon points="9,2.2 10.9,6.4 15.5,7 12.1,10.2 13,14.8 9,12.5 5,14.8 5.9,10.2 2.5,7 7.1,6.4" />
+      )}
+      {kind === 'speech-bubble' && (
+        <path d="M 3,4 Q 3,3 4,3 H 14 Q 15,3 15,4 V 11 Q 15,12 14,12 H 7 L 4.5,15 V 12 H 4 Q 3,12 3,11 Z" />
+      )}
+      {kind === 'brace-left' && (
+        <path d="M 12.5,3 Q 9.5,3 9.5,5.5 V 7.5 Q 9.5,9 6,9 Q 9.5,9 9.5,10.5 V 12.5 Q 9.5,15 12.5,15" />
+      )}
+      {kind === 'cross-plus' && (
+        <polygon points="7,2.5 11,2.5 11,7 15.5,7 15.5,11 11,11 11,15.5 7,15.5 7,11 2.5,11 2.5,7 7,7" />
+      )}
+      {kind === 'grid-box' && (
+        <>
+          <rect x="3" y="3" width="12" height="12" />
+          <line x1="7" y1="3" x2="7" y2="15" strokeWidth={1.1} />
+          <line x1="11" y1="3" x2="11" y2="15" strokeWidth={1.1} />
+          <line x1="3" y1="7" x2="15" y2="7" strokeWidth={1.1} />
+          <line x1="3" y1="11" x2="15" y2="11" strokeWidth={1.1} />
+        </>
+      )}
+      {kind === 'fraction-bar' && (
+        <>
+          <rect x="2.5" y="6" width="3.25" height="6" fill="currentColor" fillOpacity={0.35} stroke="none" />
+          <rect x="2.5" y="6" width="13" height="6" />
+          <line x1="5.75" y1="6" x2="5.75" y2="12" strokeWidth={1.1} />
+          <line x1="9" y1="6" x2="9" y2="12" strokeWidth={1.1} />
+          <line x1="12.25" y1="6" x2="12.25" y2="12" strokeWidth={1.1} />
+        </>
+      )}
+    </svg>
+  );
+}
+
 

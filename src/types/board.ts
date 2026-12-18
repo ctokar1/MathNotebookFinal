@@ -14,13 +14,42 @@ export type ShapeKind =
   | 'arrow'
   | 'double-arrow'
   | 'dashed-line'
+  | 'dotted-line'
+  | 'perpendicular'
+  | 'parallel-lines'
+  | 'angle-acute'
   | 'rect'
+  | 'rounded-rect'
   | 'circle'
+  | 'semicircle'
   | 'right-triangle'
   | 'triangle'
+  | 'diamond'
   | 'parallelogram'
   | 'trapezoid'
-  | 'axes';
+  | 'pentagon'
+  | 'hexagon'
+  | 'octagon'
+  | 'cube'
+  | 'cylinder'
+  | 'cone'
+  | 'sphere'
+  | 'pyramid'
+  | 'triangular-prism'
+  | 'axes'
+  | 'quadrant-1'
+  | 'number-line'
+  | 'parabola'
+  | 'abs-v'
+  | 'sine-wave'
+  | 'cos-wave'
+  | 'venn-2'
+  | 'star'
+  | 'speech-bubble'
+  | 'brace-left'
+  | 'cross-plus'
+  | 'grid-box'
+  | 'fraction-bar';
 
 export type BackgroundType =
   | 'blank'
@@ -88,11 +117,22 @@ export interface ShapeElement extends BaseElement {
   shapeKind: ShapeKind;
   strokeColor: string;
   fillColor: string;
+  fillOpacity?: number;
   strokeWidth: number;
   dashed?: boolean;
   lineStyle?: 'solid' | 'dashed' | 'dotted';
   startArrow?: boolean;
   endArrow?: boolean;
+  axesStep?: number;
+  axesShowGrid?: boolean;
+  showTransversal?: boolean;
+  transversalAngle?: number;
+  angleMeasure?: number;
+  showAngleMeasure?: boolean;
+  gridRows?: number;
+  gridCols?: number;
+  fractionNum?: number;
+  fractionDen?: number;
 }
 
 export interface TextElement extends BaseElement {

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { Slide } from '../types/board';
-import { getTextFontCss } from '../lib/mathUtils';
+import { getTextFontCss, resolveShapeFill } from '../lib/mathUtils';
+import { drawShapeOnCanvas2D } from '../lib/shapeCanvasRenderer';
 import { renderStrokesSeamless } from '../lib/strokeRenderer';
 
 const PREVIEW_LOGICAL_W = 1280;
@@ -169,38 +170,33 @@ export function SlidePreviewCanvas({
             ctx.fillRect(el.x, el.y, el.w, el.h);
           }
         } else if (el.kind === 'shape') {
-          ctx.strokeStyle = adaptColor(el.strokeColor, darkBg);
-          ctx.fillStyle = el.fillColor || 'transparent';
-          ctx.lineWidth = Math.max(3, el.strokeWidth);
-          if (el.shapeKind === 'rect') {
-            if (el.fillColor && el.fillColor !== 'transparent') ctx.fillRect(el.x, el.y, el.w, el.h);
-            ctx.strokeRect(el.x, el.y, el.w, el.h);
-          } else if (el.shapeKind === 'circle') {
-            ctx.beginPath();
-            ctx.ellipse(
-              el.x + el.w / 2,
-              el.y + el.h / 2,
-              Math.abs(el.w / 2),
-              Math.abs(el.h / 2),
-              0,
-              0,
-              Math.PI * 2,
-            );
-            if (el.fillColor && el.fillColor !== 'transparent') ctx.fill();
-            ctx.stroke();
-          } else if (
-            el.shapeKind === 'line' ||
-            el.shapeKind === 'arrow' ||
-            el.shapeKind === 'double-arrow' ||
-            el.shapeKind === 'dashed-line'
-          ) {
-            ctx.beginPath();
-            ctx.moveTo(el.x, el.y);
-            ctx.lineTo(el.x + el.w, el.y + el.h);
-            ctx.stroke();
-          } else {
-            ctx.strokeRect(el.x, el.y, el.w, el.h);
-          }
+          const resolvedFill = resolveShapeFill(el.fillColor, el.fillOpacity, darkBg);
+          drawShapeOnCanvas2D(ctx, {
+            kind: el.shapeKind,
+            x: el.x,
+            y: el.y,
+            w: el.w,
+            h: el.h,
+            strokeColor: adaptColor(el.strokeColor, darkBg),
+            fillColor: resolvedFill.color,
+            fillOpacity: resolvedFill.opacity,
+            strokeWidth: Math.max(3, el.strokeWidth),
+            lineStyle: el.lineStyle,
+            dashed: el.dashed,
+            startArrow: el.startArrow,
+            endArrow: el.endArrow,
+            isDarkBoard: darkBg,
+            axesStep: el.axesStep ?? 1,
+            axesShowGrid: el.axesShowGrid ?? true,
+            showTransversal: el.showTransversal ?? false,
+            transversalAngle: el.transversalAngle ?? 65,
+            angleMeasure: el.angleMeasure ?? 45,
+            showAngleMeasure: el.showAngleMeasure ?? true,
+            gridRows: el.gridRows ?? 3,
+            gridCols: el.gridCols ?? 3,
+            fractionNum: el.fractionNum ?? 1,
+            fractionDen: el.fractionDen ?? 4,
+          });
         } else if (el.kind === 'text') {
           ctx.fillStyle = adaptColor(el.color, darkBg);
           ctx.font = `${el.bold ? 'bold ' : ''}${Math.max(20, el.fontSize)}px ${getTextFontCss(el.fontFamily)}`;

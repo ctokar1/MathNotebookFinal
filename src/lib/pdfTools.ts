@@ -2,7 +2,8 @@ import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { jsPDF } from 'jspdf';
 import type { Deck, Slide } from '../types/board';
-import { createId, evaluateMathExpr, getTextFontCss } from './mathUtils';
+import { createId, evaluateMathExpr, getTextFontCss, resolveShapeFill } from './mathUtils';
+import { drawShapeOnCanvas2D } from './shapeCanvasRenderer';
 import { renderStrokesSeamless } from './strokeRenderer';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -123,87 +124,33 @@ export async function renderSlideToCanvas(slide: Slide, width = 1280, height = 7
         ctx.translate(-cx, -cy);
       }
       const strokeColor = adaptExportColor(el.strokeColor, isDarkBg);
-      ctx.strokeStyle = strokeColor;
-      ctx.lineWidth = el.strokeWidth;
-      ctx.fillStyle = el.fillColor || 'transparent';
-      if (el.lineStyle === 'dotted') ctx.setLineDash([2, 6]);
-      else if (el.lineStyle === 'dashed' || el.dashed || el.shapeKind === 'dashed-line') ctx.setLineDash([8, 6]);
-
-      if (el.shapeKind === 'rect') {
-        if (el.fillColor && el.fillColor !== 'transparent') ctx.fillRect(el.x, el.y, el.w, el.h);
-        ctx.strokeRect(el.x, el.y, el.w, el.h);
-      } else if (el.shapeKind === 'circle') {
-        ctx.beginPath();
-        ctx.ellipse(el.x + el.w / 2, el.y + el.h / 2, Math.abs(el.w / 2), Math.abs(el.h / 2), 0, 0, Math.PI * 2);
-        if (el.fillColor && el.fillColor !== 'transparent') ctx.fill();
-        ctx.stroke();
-      } else if (el.shapeKind === 'triangle' || el.shapeKind === 'right-triangle' || el.shapeKind === 'parallelogram' || el.shapeKind === 'trapezoid') {
-        ctx.beginPath();
-        if (el.shapeKind === 'right-triangle') {
-          ctx.moveTo(el.x, el.y);
-          ctx.lineTo(el.x, el.y + el.h);
-          ctx.lineTo(el.x + el.w, el.y + el.h);
-        } else if (el.shapeKind === 'parallelogram') {
-          const skew = el.w * 0.22;
-          ctx.moveTo(el.x + skew, el.y);
-          ctx.lineTo(el.x + el.w, el.y);
-          ctx.lineTo(el.x + el.w - skew, el.y + el.h);
-          ctx.lineTo(el.x, el.y + el.h);
-        } else if (el.shapeKind === 'trapezoid') {
-          const inset = el.w * 0.2;
-          ctx.moveTo(el.x + inset, el.y);
-          ctx.lineTo(el.x + el.w - inset, el.y);
-          ctx.lineTo(el.x + el.w, el.y + el.h);
-          ctx.lineTo(el.x, el.y + el.h);
-        } else {
-          ctx.moveTo(el.x + el.w / 2, el.y);
-          ctx.lineTo(el.x, el.y + el.h);
-          ctx.lineTo(el.x + el.w, el.y + el.h);
-        }
-        ctx.closePath();
-        if (el.fillColor && el.fillColor !== 'transparent') ctx.fill();
-        ctx.stroke();
-      } else if (el.shapeKind === 'axes') {
-        ctx.beginPath();
-        ctx.moveTo(el.x, cy);
-        ctx.lineTo(el.x + el.w, cy);
-        ctx.moveTo(cx, el.y);
-        ctx.lineTo(cx, el.y + el.h);
-        ctx.stroke();
-      } else {
-        const x1 = el.x;
-        const y1 = el.y;
-        const x2 = el.x + el.w;
-        const y2 = el.y + el.h;
-        ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        ctx.lineTo(x2, y2);
-        ctx.stroke();
-
-        const showStart = el.startArrow ?? el.shapeKind === 'double-arrow';
-        const showEnd = el.endArrow ?? (el.shapeKind === 'arrow' || el.shapeKind === 'double-arrow');
-        ctx.setLineDash([]);
-        ctx.fillStyle = strokeColor;
-        const headLen = Math.max(10, el.strokeWidth * 3);
-        const angle = Math.atan2(y2 - y1, x2 - x1);
-        if (showEnd) {
-          ctx.beginPath();
-          ctx.moveTo(x2, y2);
-          ctx.lineTo(x2 - headLen * Math.cos(angle - Math.PI / 6), y2 - headLen * Math.sin(angle - Math.PI / 6));
-          ctx.lineTo(x2 - headLen * Math.cos(angle + Math.PI / 6), y2 - headLen * Math.sin(angle + Math.PI / 6));
-          ctx.closePath();
-          ctx.fill();
-        }
-        if (showStart) {
-          const rev = angle + Math.PI;
-          ctx.beginPath();
-          ctx.moveTo(x1, y1);
-          ctx.lineTo(x1 - headLen * Math.cos(rev - Math.PI / 6), y1 - headLen * Math.sin(rev - Math.PI / 6));
-          ctx.lineTo(x1 - headLen * Math.cos(rev + Math.PI / 6), y1 - headLen * Math.sin(rev + Math.PI / 6));
-          ctx.closePath();
-          ctx.fill();
-        }
-      }
+      const resolvedFill = resolveShapeFill(el.fillColor, el.fillOpacity, isDarkBg);
+      drawShapeOnCanvas2D(ctx, {
+        kind: el.shapeKind,
+        x: el.x,
+        y: el.y,
+        w: el.w,
+        h: el.h,
+        strokeColor,
+        fillColor: resolvedFill.color,
+        fillOpacity: resolvedFill.opacity,
+        strokeWidth: el.strokeWidth,
+        lineStyle: el.lineStyle,
+        dashed: el.dashed,
+        startArrow: el.startArrow,
+        endArrow: el.endArrow,
+        isDarkBoard: isDarkBg,
+        axesStep: el.axesStep ?? 1,
+        axesShowGrid: el.axesShowGrid ?? true,
+        showTransversal: el.showTransversal ?? false,
+        transversalAngle: el.transversalAngle ?? 65,
+        angleMeasure: el.angleMeasure ?? 45,
+        showAngleMeasure: el.showAngleMeasure ?? true,
+        gridRows: el.gridRows ?? 3,
+        gridCols: el.gridCols ?? 3,
+        fractionNum: el.fractionNum ?? 1,
+        fractionDen: el.fractionDen ?? 4,
+      });
     } else if (el.kind === 'text') {
       const textCol = adaptExportColor(el.color, isDarkBg);
       ctx.fillStyle = textCol;
