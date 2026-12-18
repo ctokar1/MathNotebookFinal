@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { Slide } from '../types/board';
 import { getTextFontCss, resolveShapeFill } from '../lib/mathUtils';
-import { drawShapeOnCanvas2D } from '../lib/shapeCanvasRenderer';
+import { drawAngleLabelOnCanvas2D, drawShapeOnCanvas2D } from '../lib/shapeCanvasRenderer';
 import { renderStrokesSeamless } from '../lib/strokeRenderer';
 
 const PREVIEW_LOGICAL_W = 1280;
@@ -170,6 +170,19 @@ export function SlidePreviewCanvas({
             ctx.fillRect(el.x, el.y, el.w, el.h);
           }
         } else if (el.kind === 'shape') {
+          const isLine =
+            el.shapeKind === 'line' ||
+            el.shapeKind === 'arrow' ||
+            el.shapeKind === 'double-arrow' ||
+            el.shapeKind === 'dashed-line' ||
+            el.shapeKind === 'dotted-line';
+          if (el.rotation && !isLine) {
+            const cx = el.x + el.w / 2;
+            const cy = el.y + el.h / 2;
+            ctx.translate(cx, cy);
+            ctx.rotate((el.rotation * Math.PI) / 180);
+            ctx.translate(-cx, -cy);
+          }
           const resolvedFill = resolveShapeFill(el.fillColor, el.fillOpacity, darkBg);
           drawShapeOnCanvas2D(ctx, {
             kind: el.shapeKind,
@@ -196,7 +209,12 @@ export function SlidePreviewCanvas({
             gridCols: el.gridCols ?? 3,
             fractionNum: el.fractionNum ?? 1,
             fractionDen: el.fractionDen ?? 4,
+            vertices: el.vertices,
+            anglePoints: el.anglePoints,
+            tailTip: el.tailTip,
           });
+        } else if (el.kind === 'angle-label') {
+          drawAngleLabelOnCanvas2D(ctx, el, darkBg, adaptColor(el.color, darkBg));
         } else if (el.kind === 'text') {
           ctx.fillStyle = adaptColor(el.color, darkBg);
           ctx.font = `${el.bold ? 'bold ' : ''}${Math.max(20, el.fontSize)}px ${getTextFontCss(el.fontFamily)}`;

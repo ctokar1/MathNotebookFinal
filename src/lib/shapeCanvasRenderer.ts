@@ -1,5 +1,6 @@
-import type { ShapeKind } from '../types/board';
+import type { AngleLabelElement, ShapeKind } from '../types/board';
 import {
+  computeAngleFromThreePoints,
   computeAngleGeometry,
   computeAxesGeometry,
   computeNumberLineGeometry,
@@ -7,7 +8,9 @@ import {
   computeTransversalSegment,
   getRegularPolygonVertices,
   getStarVertices,
+  type Point2D,
 } from './mathUtils';
+import { computeAngleLabelVisual } from './angleLabelUtils';
 
 export interface CanvasShapeRenderOptions {
   kind: ShapeKind;
@@ -34,6 +37,9 @@ export interface CanvasShapeRenderOptions {
   gridCols?: number;
   fractionNum?: number;
   fractionDen?: number;
+  vertices?: Point2D[];
+  anglePoints?: [Point2D, Point2D, Point2D];
+  tailTip?: Point2D;
 }
 
 export function drawShapeOnCanvas2D(
@@ -65,6 +71,9 @@ export function drawShapeOnCanvas2D(
     gridCols = 3,
     fractionNum = 1,
     fractionDen = 4,
+    vertices,
+    anglePoints,
+    tailTip,
   } = opts;
 
   const isLine =
@@ -207,70 +216,121 @@ export function drawShapeOnCanvas2D(
       break;
     }
     case 'triangle': {
-      drawPolygon([
-        { x: rw / 2, y: 0 },
-        { x: 0, y: rh },
-        { x: rw, y: rh },
-      ]);
+      const pts =
+        vertices && vertices.length >= 3
+          ? vertices.map((p) => ({ x: p.x * rw, y: p.y * rh }))
+          : [
+              { x: rw / 2, y: 0 },
+              { x: 0, y: rh },
+              { x: rw, y: rh },
+            ];
+      drawPolygon(pts);
       break;
     }
     case 'right-triangle': {
-      drawPolygon([
-        { x: 0, y: 0 },
-        { x: 0, y: rh },
-        { x: rw, y: rh },
-      ]);
-      const m = Math.min(14, rw * 0.25, rh * 0.25);
-      ctx.setLineDash([]);
-      ctx.lineWidth = Math.max(1.5, strokeWidth * 0.7);
-      ctx.beginPath();
-      ctx.moveTo(rx, ry + rh - m);
-      ctx.lineTo(rx + m, ry + rh - m);
-      ctx.lineTo(rx + m, ry + rh);
-      ctx.stroke();
+      const pts =
+        vertices && vertices.length >= 3
+          ? vertices.map((p) => ({ x: p.x * rw, y: p.y * rh }))
+          : [
+              { x: 0, y: 0 },
+              { x: 0, y: rh },
+              { x: rw, y: rh },
+            ];
+      drawPolygon(pts);
+      const u1x = pts[0].x - pts[1].x;
+      const u1y = pts[0].y - pts[1].y;
+      const u2x = pts[2].x - pts[1].x;
+      const u2y = pts[2].y - pts[1].y;
+      const l1 = Math.hypot(u1x, u1y);
+      const l2 = Math.hypot(u2x, u2y);
+      if (l1 > 6 && l2 > 6) {
+        const cos = (u1x * u2x + u1y * u2y) / (l1 * l2);
+        if (Math.abs(cos) < 0.025) {
+          const m = Math.min(14, l1 * 0.25, l2 * 0.25);
+          const n1x = (u1x / l1) * m;
+          const n1y = (u1y / l1) * m;
+          const n2x = (u2x / l2) * m;
+          const n2y = (u2y / l2) * m;
+          ctx.setLineDash([]);
+          ctx.lineWidth = Math.max(1.5, strokeWidth * 0.7);
+          ctx.beginPath();
+          ctx.moveTo(rx + pts[1].x + n1x, ry + pts[1].y + n1y);
+          ctx.lineTo(rx + pts[1].x + n1x + n2x, ry + pts[1].y + n1y + n2y);
+          ctx.lineTo(rx + pts[1].x + n2x, ry + pts[1].y + n2y);
+          ctx.stroke();
+        }
+      }
       break;
     }
     case 'diamond': {
-      drawPolygon([
-        { x: rw / 2, y: 0 },
-        { x: rw, y: rh / 2 },
-        { x: rw / 2, y: rh },
-        { x: 0, y: rh / 2 },
-      ]);
+      const pts =
+        vertices && vertices.length >= 4
+          ? vertices.map((p) => ({ x: p.x * rw, y: p.y * rh }))
+          : [
+              { x: rw / 2, y: 0 },
+              { x: rw, y: rh / 2 },
+              { x: rw / 2, y: rh },
+              { x: 0, y: rh / 2 },
+            ];
+      drawPolygon(pts);
       break;
     }
     case 'parallelogram': {
-      drawPolygon([
-        { x: rw * 0.22, y: 0 },
-        { x: rw, y: 0 },
-        { x: rw * 0.78, y: rh },
-        { x: 0, y: rh },
-      ]);
+      const pts =
+        vertices && vertices.length >= 4
+          ? vertices.map((p) => ({ x: p.x * rw, y: p.y * rh }))
+          : [
+              { x: rw * 0.22, y: 0 },
+              { x: rw, y: 0 },
+              { x: rw * 0.78, y: rh },
+              { x: 0, y: rh },
+            ];
+      drawPolygon(pts);
       break;
     }
     case 'trapezoid': {
-      drawPolygon([
-        { x: rw * 0.2, y: 0 },
-        { x: rw * 0.8, y: 0 },
-        { x: rw, y: rh },
-        { x: 0, y: rh },
-      ]);
+      const pts =
+        vertices && vertices.length >= 4
+          ? vertices.map((p) => ({ x: p.x * rw, y: p.y * rh }))
+          : [
+              { x: rw * 0.2, y: 0 },
+              { x: rw * 0.8, y: 0 },
+              { x: rw, y: rh },
+              { x: 0, y: rh },
+            ];
+      drawPolygon(pts);
       break;
     }
     case 'pentagon': {
-      drawPolygon(getRegularPolygonVertices(5, rw, rh));
+      const pts =
+        vertices && vertices.length >= 5
+          ? vertices.map((p) => ({ x: p.x * rw, y: p.y * rh }))
+          : getRegularPolygonVertices(5, rw, rh);
+      drawPolygon(pts);
       break;
     }
     case 'hexagon': {
-      drawPolygon(getRegularPolygonVertices(6, rw, rh));
+      const pts =
+        vertices && vertices.length >= 6
+          ? vertices.map((p) => ({ x: p.x * rw, y: p.y * rh }))
+          : getRegularPolygonVertices(6, rw, rh);
+      drawPolygon(pts);
       break;
     }
     case 'octagon': {
-      drawPolygon(getRegularPolygonVertices(8, rw, rh, Math.PI / 8));
+      const pts =
+        vertices && vertices.length >= 8
+          ? vertices.map((p) => ({ x: p.x * rw, y: p.y * rh }))
+          : getRegularPolygonVertices(8, rw, rh, Math.PI / 8);
+      drawPolygon(pts);
       break;
     }
     case 'star': {
-      drawPolygon(getStarVertices(5, rw, rh, 0.42));
+      const pts =
+        vertices && vertices.length >= 10
+          ? vertices.map((p) => ({ x: p.x * rw, y: p.y * rh }))
+          : getStarVertices(5, rw, rh, 0.42);
+      drawPolygon(pts);
       break;
     }
     case 'cross-plus': {
@@ -293,17 +353,25 @@ export function drawShapeOnCanvas2D(
       break;
     }
     case 'speech-bubble': {
+      const tipX = rx + (tailTip ? tailTip.x * rw : rw * 0.18);
+      const tipY = ry + (tailTip ? tailTip.y * rh : rh);
       const bodyH = rh * 0.78;
       const r = Math.min(14, Math.min(rw, bodyH) * 0.25);
+      const attachCenter = Math.max(
+        rx + r + 14,
+        Math.min(rx + rw - r - 14, tipX + rw * 0.08),
+      );
+      const tailRight = Math.min(rx + rw - r - 2, attachCenter + Math.max(10, rw * 0.09));
+      const tailLeft = Math.max(rx + r + 2, attachCenter - Math.max(10, rw * 0.07));
       ctx.beginPath();
       ctx.moveTo(rx + r, ry);
       ctx.lineTo(rx + rw - r, ry);
       ctx.quadraticCurveTo(rx + rw, ry, rx + rw, ry + r);
       ctx.lineTo(rx + rw, ry + bodyH - r);
       ctx.quadraticCurveTo(rx + rw, ry + bodyH, rx + rw - r, ry + bodyH);
-      ctx.lineTo(rx + rw * 0.36, ry + bodyH);
-      ctx.lineTo(rx + rw * 0.18, ry + rh);
-      ctx.lineTo(rx + rw * 0.22, ry + bodyH);
+      ctx.lineTo(tailRight, ry + bodyH);
+      ctx.lineTo(tipX, tipY);
+      ctx.lineTo(tailLeft, ry + bodyH);
       ctx.lineTo(rx + r, ry + bodyH);
       ctx.quadraticCurveTo(rx, ry + bodyH, rx, ry + bodyH - r);
       ctx.lineTo(rx, ry + r);
@@ -372,20 +440,54 @@ export function drawShapeOnCanvas2D(
     case 'perpendicular': {
       const baseY = ry + rh - 4;
       const cx = rx + rw / 2;
-      ctx.beginPath();
-      ctx.moveTo(rx, baseY);
-      ctx.lineTo(rx + rw, baseY);
-      ctx.moveTo(cx, ry + 4);
-      ctx.lineTo(cx, baseY);
-      ctx.stroke();
-      const sq = Math.min(14, rw * 0.2, rh * 0.25);
-      ctx.setLineDash([]);
-      ctx.lineWidth = Math.max(1.5, strokeWidth * 0.7);
-      ctx.beginPath();
-      ctx.moveTo(cx, baseY - sq);
-      ctx.lineTo(cx + sq, baseY - sq);
-      ctx.lineTo(cx + sq, baseY);
-      ctx.stroke();
+      if (vertices && vertices.length >= 4) {
+        const p0 = { x: rx + vertices[0].x * rw, y: ry + vertices[0].y * rh };
+        const p1 = { x: rx + vertices[1].x * rw, y: ry + vertices[1].y * rh };
+        const p2 = { x: rx + vertices[2].x * rw, y: ry + vertices[2].y * rh };
+        const p3 = { x: rx + vertices[3].x * rw, y: ry + vertices[3].y * rh };
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        ctx.lineTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p3.x, p3.y);
+        ctx.stroke();
+        const bdx = p2.x - p1.x;
+        const bdy = p2.y - p1.y;
+        const sdx = p3.x - p1.x;
+        const sdy = p3.y - p1.y;
+        const bl = Math.hypot(bdx, bdy);
+        const sl = Math.hypot(sdx, sdy);
+        if (bl > 6 && sl > 6 && Math.abs((bdx * sdx + bdy * sdy) / (bl * sl)) < 0.05) {
+          const sq = Math.min(14, bl * 0.35, sl * 0.35);
+          const u1x = (bdx / bl) * sq;
+          const u1y = (bdy / bl) * sq;
+          const u2x = (sdx / sl) * sq;
+          const u2y = (sdy / sl) * sq;
+          ctx.setLineDash([]);
+          ctx.lineWidth = Math.max(1.5, strokeWidth * 0.7);
+          ctx.beginPath();
+          ctx.moveTo(p1.x + u2x, p1.y + u2y);
+          ctx.lineTo(p1.x + u1x + u2x, p1.y + u1y + u2y);
+          ctx.lineTo(p1.x + u1x, p1.y + u1y);
+          ctx.stroke();
+        }
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(rx, baseY);
+        ctx.lineTo(rx + rw, baseY);
+        ctx.moveTo(cx, ry + 4);
+        ctx.lineTo(cx, baseY);
+        ctx.stroke();
+        const sq = Math.min(14, rw * 0.2, rh * 0.25);
+        ctx.setLineDash([]);
+        ctx.lineWidth = Math.max(1.5, strokeWidth * 0.7);
+        ctx.beginPath();
+        ctx.moveTo(cx, baseY - sq);
+        ctx.lineTo(cx + sq, baseY - sq);
+        ctx.lineTo(cx + sq, baseY);
+        ctx.stroke();
+      }
       break;
     }
     case 'parallel-lines': {
@@ -445,34 +547,69 @@ export function drawShapeOnCanvas2D(
       break;
     }
     case 'angle-acute': {
-      const g = computeAngleGeometry(rw, rh, angleMeasure);
-      const vx = rx + g.vx;
-      const vy = ry + g.vy;
-      ctx.beginPath();
-      ctx.moveTo(rx + g.p2x, ry + g.p2y);
-      ctx.lineTo(vx, vy);
-      ctx.lineTo(rx + g.p1x, ry + g.p1y);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      if (g.isRightAngle) {
-        const sq = Math.min(16, g.arcR);
-        ctx.lineWidth = Math.max(1.5, strokeWidth * 0.75);
+      if (anglePoints) {
+        const g = computeAngleFromThreePoints(
+          { x: anglePoints[0].x * rw, y: anglePoints[0].y * rh },
+          { x: anglePoints[1].x * rw, y: anglePoints[1].y * rh },
+          { x: anglePoints[2].x * rw, y: anglePoints[2].y * rh },
+        );
+        const vx = rx + g.vx;
+        const vy = ry + g.vy;
         ctx.beginPath();
-        ctx.moveTo(vx, vy - sq);
-        ctx.lineTo(vx + sq, vy - sq);
-        ctx.lineTo(vx + sq, vy);
+        ctx.moveTo(rx + g.p2x, ry + g.p2y);
+        ctx.lineTo(vx, vy);
+        ctx.lineTo(rx + g.p1x, ry + g.p1y);
         ctx.stroke();
+        ctx.setLineDash([]);
+        if (g.isRightAngle) {
+          ctx.lineWidth = Math.max(1.5, strokeWidth * 0.75);
+          ctx.beginPath();
+          ctx.moveTo(rx + g.sqP1.x, ry + g.sqP1.y);
+          ctx.lineTo(rx + g.sqCorner.x, ry + g.sqCorner.y);
+          ctx.lineTo(rx + g.sqP2.x, ry + g.sqP2.y);
+          ctx.stroke();
+        } else {
+          ctx.beginPath();
+          ctx.arc(vx, vy, g.arcR, g.startAngleRad, g.startAngleRad + g.sweepRad, false);
+          ctx.stroke();
+        }
+        if (showAngleMeasure && rw >= 32 && rh >= 32) {
+          ctx.fillStyle = labelColor;
+          ctx.font = "600 12px 'IBM Plex Mono', monospace";
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(g.labelText, rx + g.labelX, ry + g.labelY);
+        }
       } else {
+        const g = computeAngleGeometry(rw, rh, angleMeasure);
+        const vx = rx + g.vx;
+        const vy = ry + g.vy;
         ctx.beginPath();
-        ctx.arc(vx, vy, g.arcR, 0, -g.rad, true);
+        ctx.moveTo(rx + g.p2x, ry + g.p2y);
+        ctx.lineTo(vx, vy);
+        ctx.lineTo(rx + g.p1x, ry + g.p1y);
         ctx.stroke();
-      }
-      if (showAngleMeasure && rw >= 48 && rh >= 40) {
-        ctx.fillStyle = labelColor;
-        ctx.font = "600 12px 'IBM Plex Mono', monospace";
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(g.labelText, rx + g.labelX, ry + g.labelY);
+        ctx.setLineDash([]);
+        if (g.isRightAngle) {
+          const sq = Math.min(16, g.arcR);
+          ctx.lineWidth = Math.max(1.5, strokeWidth * 0.75);
+          ctx.beginPath();
+          ctx.moveTo(vx, vy - sq);
+          ctx.lineTo(vx + sq, vy - sq);
+          ctx.lineTo(vx + sq, vy);
+          ctx.stroke();
+        } else {
+          ctx.beginPath();
+          ctx.arc(vx, vy, g.arcR, 0, -g.rad, true);
+          ctx.stroke();
+        }
+        if (showAngleMeasure && rw >= 48 && rh >= 40) {
+          ctx.fillStyle = labelColor;
+          ctx.font = "600 12px 'IBM Plex Mono', monospace";
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(g.labelText, rx + g.labelX, ry + g.labelY);
+        }
       }
       break;
     }
@@ -490,26 +627,55 @@ export function drawShapeOnCanvas2D(
       break;
     }
     case 'parabola': {
-      ctx.beginPath();
-      ctx.moveTo(rx + 4, ry + 4);
-      ctx.quadraticCurveTo(rx + rw / 2, ry + rh * 1.92, rx + rw - 4, ry + 4);
-      ctx.stroke();
-      ctx.save();
-      ctx.setLineDash([4, 4]);
-      ctx.globalAlpha = 0.55;
-      ctx.lineWidth = Math.max(1.2, strokeWidth * 0.6);
-      ctx.beginPath();
-      ctx.moveTo(rx + rw / 2, ry);
-      ctx.lineTo(rx + rw / 2, ry + rh);
-      ctx.stroke();
-      ctx.restore();
+      if (vertices && vertices.length >= 3) {
+        const p0 = { x: rx + vertices[0].x * rw, y: ry + vertices[0].y * rh };
+        const v = { x: rx + vertices[1].x * rw, y: ry + vertices[1].y * rh };
+        const p2 = { x: rx + vertices[2].x * rw, y: ry + vertices[2].y * rh };
+        const ctrlX = 2 * v.x - 0.5 * (p0.x + p2.x);
+        const ctrlY = 2 * v.y - 0.5 * (p0.y + p2.y);
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        ctx.quadraticCurveTo(ctrlX, ctrlY, p2.x, p2.y);
+        ctx.stroke();
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.globalAlpha = 0.55;
+        ctx.lineWidth = Math.max(1.2, strokeWidth * 0.6);
+        ctx.beginPath();
+        ctx.moveTo(v.x, ry);
+        ctx.lineTo(v.x, ry + rh);
+        ctx.stroke();
+        ctx.restore();
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(rx + 4, ry + 4);
+        ctx.quadraticCurveTo(rx + rw / 2, ry + rh * 1.92, rx + rw - 4, ry + 4);
+        ctx.stroke();
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.globalAlpha = 0.55;
+        ctx.lineWidth = Math.max(1.2, strokeWidth * 0.6);
+        ctx.beginPath();
+        ctx.moveTo(rx + rw / 2, ry);
+        ctx.lineTo(rx + rw / 2, ry + rh);
+        ctx.stroke();
+        ctx.restore();
+      }
       break;
     }
     case 'abs-v': {
+      const pts =
+        vertices && vertices.length >= 3
+          ? vertices.map((p) => ({ x: rx + p.x * rw, y: ry + p.y * rh }))
+          : [
+              { x: rx + 4, y: ry + 4 },
+              { x: rx + rw / 2, y: ry + rh - 4 },
+              { x: rx + rw - 4, y: ry + 4 },
+            ];
       ctx.beginPath();
-      ctx.moveTo(rx + 4, ry + 4);
-      ctx.lineTo(rx + rw / 2, ry + rh - 4);
-      ctx.lineTo(rx + rw - 4, ry + 4);
+      ctx.moveTo(pts[0].x, pts[0].y);
+      ctx.lineTo(pts[1].x, pts[1].y);
+      ctx.lineTo(pts[2].x, pts[2].y);
       ctx.stroke();
       break;
     }
@@ -968,3 +1134,55 @@ export function drawShapeOnCanvas2D(
 
   ctx.restore();
 }
+
+export function drawAngleLabelOnCanvas2D(
+  ctx: CanvasRenderingContext2D,
+  el: AngleLabelElement,
+  isDarkBoard = false,
+  overrideColor?: string,
+) {
+  const visual = computeAngleLabelVisual(el);
+  const drawColor = overrideColor || el.color || (isDarkBoard ? '#60A5FA' : '#155DFC');
+
+  ctx.save();
+  if (el.showArc) {
+    ctx.strokeStyle = drawColor;
+    ctx.lineWidth = 2.2;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    if (visual.isRightAngle) {
+      ctx.beginPath();
+      ctx.moveTo(visual.sqP1.x, visual.sqP1.y);
+      ctx.lineTo(visual.sqCorner.x, visual.sqCorner.y);
+      ctx.lineTo(visual.sqP2.x, visual.sqP2.y);
+      ctx.stroke();
+    } else {
+      for (const r of visual.arcRadii) {
+        ctx.beginPath();
+        ctx.arc(el.vx, el.vy, r, el.startAngleRad, el.startAngleRad + el.sweepRad, false);
+        ctx.stroke();
+      }
+    }
+  }
+
+  ctx.font = `700 ${el.fontSize}px 'IBM Plex Mono', monospace`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  if (el.showHalo !== false) {
+    const metrics = ctx.measureText(visual.labelText);
+    const padX = 6;
+    const padY = 3;
+    const bw = metrics.width + padX * 2;
+    const bh = el.fontSize * 1.25 + padY * 2;
+    ctx.fillStyle = isDarkBoard ? 'rgba(15, 23, 42, 0.86)' : 'rgba(255, 255, 255, 0.88)';
+    ctx.beginPath();
+    ctx.roundRect(visual.labelX - bw / 2, visual.labelY - bh / 2, bw, bh, 5);
+    ctx.fill();
+  }
+
+  ctx.fillStyle = drawColor;
+  ctx.fillText(visual.labelText, visual.labelX, visual.labelY);
+  ctx.restore();
+}
+

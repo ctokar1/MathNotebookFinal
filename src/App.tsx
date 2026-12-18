@@ -44,6 +44,7 @@ import {
   Presentation,
   Radio,
   Redo2,
+  RotateCcw,
   Ruler,
   Save,
   Settings2,
@@ -92,7 +93,12 @@ import {
   resolveShapeFill,
   TEXT_FONT_OPTIONS,
 } from './lib/mathUtils';
+import {
+  computeAngleLabelBounds,
+  recomputeSlideAngleLabels,
+} from './lib/angleLabelUtils';
 import type {
+  AngleLabelElement,
   BackgroundType,
   BoardElement,
   Deck,
@@ -110,6 +116,7 @@ import type {
   ToolMode,
 } from './types/board';
 import {
+  type AngleLabelDefaults,
   DEFAULT_PAGE_HEIGHT,
   isLineShapeKind,
   PAGE_WIDTH,
@@ -128,6 +135,7 @@ import { LiveBroadcastModal } from './components/LiveBroadcastModal';
 import { StudentJoinModal, type JoinedStudentConnection } from './components/StudentJoinModal';
 import { StudentLiveViewer } from './components/StudentLiveViewer';
 import {
+  AngleMeasureIcon,
   DEFAULT_TOOLBAR_CONFIG,
   loadSavedToolbarConfig,
   TOOLBAR_STORAGE_KEY,
@@ -321,6 +329,18 @@ export default function App() {
   const [defaultGridCols, setDefaultGridCols] = useState<number>(3);
   const [defaultFractionNum, setDefaultFractionNum] = useState<number>(1);
   const [defaultFractionDen, setDefaultFractionDen] = useState<number>(4);
+  const [angleLabelDefaults, setAngleLabelDefaults] = useState<AngleLabelDefaults>({
+    displayMode: 'measure',
+    variableText: 'x',
+    showDegreeSymbol: true,
+    precision: 'int',
+    showArc: true,
+    arcRadius: 26,
+    arcStyle: 'auto',
+    color: '#155DFC',
+    fontSize: 15,
+    showHalo: true,
+  });
   const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
   const [selectedStrokeIds, setSelectedStrokeIds] = useState<string[]>([]);
   const [viewport, setViewport] = useState({ x: 0, y: 0, scale: 1 });
@@ -973,7 +993,7 @@ export default function App() {
           setRedoStack([]);
         }
         const nextSlides = prevDeck.slides.map((s, idx) =>
-          idx === currentSlideIdx ? updater(s) : s,
+          idx === currentSlideIdx ? recomputeSlideAngleLabels(updater(s)) : s,
         );
         return { ...prevDeck, slides: nextSlides, updatedAtMs: Date.now() };
       });
@@ -2688,6 +2708,27 @@ export default function App() {
                   })()}
                 </div>
               );
+            case 'angle-label':
+              return (
+                <ToolButton
+                  key={toolId}
+                  {...btnProps}
+                  active={toolMode === 'angle-label'}
+                  onClick={() => {
+                    closeAllToolMenus();
+                    setSelectedStrokeIds([]);
+                    if (toolMode === 'angle-label') {
+                      setToolSettingsCollapsed((c) => !c);
+                    } else {
+                      setToolMode('angle-label');
+                      setToolSettingsCollapsed(false);
+                    }
+                  }}
+                  label="Angle"
+                  tooltip="Angle Measure Tool (Click between two intersecting lines to add/remove label)"
+                  icon={AngleMeasureIcon}
+                />
+              );
             case 'text':
               return (
                 <ToolButton
@@ -3566,6 +3607,7 @@ export default function App() {
                   defaultGridCols={defaultGridCols}
                   defaultFractionNum={defaultFractionNum}
                   defaultFractionDen={defaultFractionDen}
+                  angleLabelDefaults={angleLabelDefaults}
                   gestureSettings={gestureSettings}
                   readOnly={isReadOnlyLink}
                   onChangeSlide={handleSlideChange}
@@ -3584,52 +3626,63 @@ export default function App() {
                 />
 
                 {/* Persistent Draggable Tool Settings Bar / Box (Vertical or Horizontal) */}
-                {!isReadOnlyLink && (toolMode === 'pen' || toolMode === 'shape' || toolMode === 'eraser') && (() => {
-                  const hasCustomPos = toolSettingsLayout.x !== null && toolSettingsLayout.y !== null;
-                  const defaultPosClass =
-                    toolbarConfig.location === 'right' ? 'top-2.5 right-2.5' : 'top-2.5 left-2.5';
-                  const customPosStyle = hasCustomPos
-                    ? { left: toolSettingsLayout.x!, top: toolSettingsLayout.y! }
-                    : undefined;
-                  const isHorizontalSettings = toolSettingsLayout.orientation === 'horizontal';
-                  const headerTitle =
-                    toolMode === 'eraser' ? 'Eraser' : toolMode === 'shape' ? 'Shape' : 'Pen';
+                {!isReadOnlyLink &&
+                  (toolMode === 'pen' ||
+                    toolMode === 'shape' ||
+                    toolMode === 'eraser' ||
+                    toolMode === 'angle-label') &&
+                  (() => {
+                    const hasCustomPos = toolSettingsLayout.x !== null && toolSettingsLayout.y !== null;
+                    const defaultPosClass =
+                      toolbarConfig.location === 'right' ? 'top-2.5 right-2.5' : 'top-2.5 left-2.5';
+                    const customPosStyle = hasCustomPos
+                      ? { left: toolSettingsLayout.x!, top: toolSettingsLayout.y! }
+                      : undefined;
+                    const isHorizontalSettings = toolSettingsLayout.orientation === 'horizontal';
+                    const headerTitle =
+                      toolMode === 'eraser'
+                        ? 'Eraser'
+                        : toolMode === 'shape'
+                          ? 'Shape'
+                          : toolMode === 'angle-label'
+                            ? 'Angle'
+                            : 'Pen';
 
-                  if (toolSettingsCollapsed) {
+                    if (toolSettingsCollapsed) {
+                      return (
+                        <button
+                          ref={toolSettingsCollapsedBtnRef}
+                          type="button"
+                          style={customPosStyle}
+                          onPointerDown={(e) => handleToolSettingsDragStart(e, true)}
+                          onClick={() => {
+                            if (justDraggedToolSettingsRef.current) return;
+                            setToolSettingsCollapsed(false);
+                          }}
+                          className={`absolute ${
+                            hasCustomPos ? '' : defaultPosClass
+                          } z-20 px-2.5 py-2 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border border-slate-200 dark:border-slate-700 rounded-xl shadow-md flex flex-col items-center gap-1 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-grab active:cursor-grabbing touch-none select-none`}
+                          title="Click to open Tool Settings · Drag anywhere on canvas"
+                          aria-label="Show or drag Tool Settings"
+                        >
+                          <SlidersHorizontal className="w-4 h-4 text-[#155DFC]" />
+                          <span className="text-[10px] font-semibold leading-none">Settings</span>
+                        </button>
+                      );
+                    }
+
                     return (
-                      <button
-                        ref={toolSettingsCollapsedBtnRef}
-                        type="button"
+                      <div
+                        ref={toolSettingsBoxRef}
                         style={customPosStyle}
-                        onPointerDown={(e) => handleToolSettingsDragStart(e, true)}
-                        onClick={() => {
-                          if (justDraggedToolSettingsRef.current) return;
-                          setToolSettingsCollapsed(false);
-                        }}
-                        className={`absolute ${
-                          hasCustomPos ? '' : defaultPosClass
-                        } z-20 px-2.5 py-2 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border border-slate-200 dark:border-slate-700 rounded-xl shadow-md flex flex-col items-center gap-1 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-grab active:cursor-grabbing touch-none select-none`}
-                        title="Click to open Tool Settings · Drag anywhere on canvas"
-                        aria-label="Show or drag Tool Settings"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        className={`absolute ${hasCustomPos ? '' : defaultPosClass} z-20 ${
+                          isHorizontalSettings
+                            ? 'max-w-[calc(100%-16px)] overflow-x-auto px-2.5 py-1.5 flex flex-row items-center gap-2'
+                            : `${toolMode === 'angle-label' ? 'w-[104px]' : 'w-[82px]'} max-h-[calc(100%-16px)] overflow-y-auto p-1.5 flex flex-col items-center gap-1.5`
+                        } bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border border-slate-200 dark:border-slate-700 rounded-2xl shadow-lg select-none`}
+                        aria-label="Tool Settings"
                       >
-                        <SlidersHorizontal className="w-4 h-4 text-[#155DFC]" />
-                        <span className="text-[10px] font-semibold leading-none">Settings</span>
-                      </button>
-                    );
-                  }
-
-                  return (
-                    <div
-                      ref={toolSettingsBoxRef}
-                      style={customPosStyle}
-                      onPointerDown={(e) => e.stopPropagation()}
-                      className={`absolute ${hasCustomPos ? '' : defaultPosClass} z-20 ${
-                        isHorizontalSettings
-                          ? 'max-w-[calc(100%-16px)] overflow-x-auto px-2.5 py-1.5 flex flex-row items-center gap-2'
-                          : 'w-[82px] max-h-[calc(100%-16px)] overflow-y-auto p-1.5 flex flex-col items-center gap-1.5'
-                      } bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border border-slate-200 dark:border-slate-700 rounded-2xl shadow-lg select-none`}
-                      aria-label="Tool Settings"
-                    >
                       {/* Draggable Header + Orientation Toggle + Collapse */}
                       <div
                         onPointerDown={(e) => handleToolSettingsDragStart(e, false)}
@@ -4144,6 +4197,310 @@ export default function App() {
                             <span>Erase</span>
                           </button>
                         </>
+                      ) : toolMode === 'angle-label' ? (
+                        <>
+                          {/* Display Mode: Measure vs Variable */}
+                          <div
+                            className={
+                              isHorizontalSettings
+                                ? 'flex items-center gap-1 shrink-0'
+                                : 'grid grid-cols-2 gap-1 w-full'
+                            }
+                          >
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setAngleLabelDefaults((d) => ({ ...d, displayMode: 'measure' }))
+                              }
+                              className={`h-6 px-1.5 rounded-md text-[10px] font-semibold transition-colors ${
+                                angleLabelDefaults.displayMode === 'measure'
+                                  ? 'bg-[#155DFC] text-white'
+                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
+                              }`}
+                              title="Show measured degrees"
+                            >
+                              Deg°
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setAngleLabelDefaults((d) => ({ ...d, displayMode: 'variable' }))
+                              }
+                              className={`h-6 px-1.5 rounded-md text-[10px] font-semibold transition-colors ${
+                                angleLabelDefaults.displayMode === 'variable'
+                                  ? 'bg-[#155DFC] text-white'
+                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
+                              }`}
+                              title="Label with variable or algebraic expression"
+                            >
+                              Var
+                            </button>
+                          </div>
+
+                          {angleLabelDefaults.displayMode === 'variable' ? (
+                            <div
+                              className={
+                                isHorizontalSettings
+                                  ? 'flex items-center gap-1 shrink-0'
+                                  : 'flex flex-col gap-1 w-full'
+                              }
+                            >
+                              <div className={isHorizontalSettings ? 'flex items-center gap-0.5' : 'grid grid-cols-3 gap-0.5 w-full'}>
+                                {['x', 'y', 'z', 'θ', 'α', 'β'].map((v) => (
+                                  <button
+                                    key={v}
+                                    type="button"
+                                    onClick={() =>
+                                      setAngleLabelDefaults((d) => ({ ...d, variableText: v }))
+                                    }
+                                    className={`h-5 px-1 rounded text-[10px] font-mono-math transition-colors ${
+                                      angleLabelDefaults.variableText === v
+                                        ? 'bg-blue-700 text-white'
+                                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
+                                    }`}
+                                  >
+                                    {v}
+                                  </button>
+                                ))}
+                              </div>
+                              <input
+                                type="text"
+                                value={angleLabelDefaults.variableText}
+                                onChange={(e) =>
+                                  setAngleLabelDefaults((d) => ({ ...d, variableText: e.target.value }))
+                                }
+                                placeholder="x, 2x+10"
+                                className={`${
+                                  isHorizontalSettings ? 'w-20' : 'w-full'
+                                } h-6 px-1.5 rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-[11px] font-mono-math text-center text-slate-800 dark:text-slate-100`}
+                                title="Variable or expression (e.g. x, θ, 2x + 10)"
+                              />
+                            </div>
+                          ) : (
+                            <div className={isHorizontalSettings ? 'flex items-center gap-1 shrink-0' : 'grid grid-cols-2 gap-1 w-full'}>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setAngleLabelDefaults((d) => ({ ...d, precision: 'int' }))
+                                }
+                                className={`h-6 px-1 rounded-md text-[10px] font-mono-math transition-colors ${
+                                  angleLabelDefaults.precision === 'int'
+                                    ? 'bg-blue-700 text-white'
+                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
+                                }`}
+                                title="Whole degree rounding"
+                              >
+                                1°
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setAngleLabelDefaults((d) => ({ ...d, precision: 'tenth' }))
+                                }
+                                className={`h-6 px-1 rounded-md text-[10px] font-mono-math transition-colors ${
+                                  angleLabelDefaults.precision === 'tenth'
+                                    ? 'bg-blue-700 text-white'
+                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
+                                }`}
+                                title="One decimal place precision"
+                              >
+                                0.1°
+                              </button>
+                            </div>
+                          )}
+
+                          <div
+                            className={
+                              isHorizontalSettings
+                                ? 'w-[1px] h-7 bg-slate-200 dark:bg-slate-700 shrink-0'
+                                : 'w-full h-[1px] bg-slate-200 dark:bg-slate-700'
+                            }
+                          />
+
+                          {/* Arc Toggle & Style */}
+                          <div className={isHorizontalSettings ? 'flex items-center gap-1 shrink-0' : 'flex flex-col gap-1 w-full'}>
+                            <div className={isHorizontalSettings ? 'flex items-center gap-1' : 'grid grid-cols-2 gap-1 w-full'}>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setAngleLabelDefaults((d) => ({ ...d, showArc: !d.showArc }))
+                                }
+                                className={`h-6 px-1 rounded-md text-[10px] font-semibold transition-colors ${
+                                  angleLabelDefaults.showArc
+                                    ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-400/60'
+                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-transparent'
+                                }`}
+                                title="Show or hide angle arc"
+                              >
+                                Arc {angleLabelDefaults.showArc ? 'On' : 'Off'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setAngleLabelDefaults((d) => ({
+                                    ...d,
+                                    showDegreeSymbol: !d.showDegreeSymbol,
+                                  }))
+                                }
+                                className={`h-6 px-1 rounded-md text-[10px] font-semibold transition-colors ${
+                                  angleLabelDefaults.showDegreeSymbol
+                                    ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-400/60'
+                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-transparent'
+                                }`}
+                                title="Include degree symbol (°)"
+                              >
+                                ° {angleLabelDefaults.showDegreeSymbol ? 'On' : 'Off'}
+                              </button>
+                            </div>
+
+                            {angleLabelDefaults.showArc && (
+                              <div className={isHorizontalSettings ? 'flex items-center gap-0.5' : 'grid grid-cols-4 gap-0.5 w-full'}>
+                                {(
+                                  [
+                                    { id: 'auto', label: '90' },
+                                    { id: 'single', label: '1' },
+                                    { id: 'double', label: '2' },
+                                    { id: 'triple', label: '3' },
+                                  ] as const
+                                ).map((st) => (
+                                  <button
+                                    key={st.id}
+                                    type="button"
+                                    onClick={() =>
+                                      setAngleLabelDefaults((d) => ({ ...d, arcStyle: st.id }))
+                                    }
+                                    className={`h-5 rounded text-[10px] font-mono-math transition-colors ${
+                                      angleLabelDefaults.arcStyle === st.id
+                                        ? 'bg-[#155DFC] text-white'
+                                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
+                                    }`}
+                                    title={
+                                      st.id === 'auto'
+                                        ? 'Auto right-angle square at 90°, single arc otherwise'
+                                        : `${st.label} congruent arc mark(s)`
+                                    }
+                                  >
+                                    {st.label}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Text Size & Halo */}
+                          <div className={isHorizontalSettings ? 'flex items-center gap-1 shrink-0' : 'flex flex-col gap-1 w-full'}>
+                            <div className={isHorizontalSettings ? 'flex items-center gap-0.5' : 'grid grid-cols-4 gap-0.5 w-full'}>
+                              {[12, 15, 19, 24].map((fs) => (
+                                <button
+                                  key={fs}
+                                  type="button"
+                                  onClick={() =>
+                                    setAngleLabelDefaults((d) => ({ ...d, fontSize: fs }))
+                                  }
+                                  className={`h-5 rounded text-[10px] font-mono-math transition-colors ${
+                                    angleLabelDefaults.fontSize === fs
+                                      ? 'bg-[#155DFC] text-white'
+                                      : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
+                                  }`}
+                                  title={`Label text size ${fs}px`}
+                                >
+                                  {fs}
+                                </button>
+                              ))}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setAngleLabelDefaults((d) => ({ ...d, showHalo: !d.showHalo }))
+                              }
+                              className={`h-5 ${
+                                isHorizontalSettings ? 'px-2' : 'w-full'
+                              } rounded text-[10px] font-semibold transition-colors ${
+                                angleLabelDefaults.showHalo
+                                  ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-400/60'
+                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-transparent'
+                              }`}
+                              title="Background pill behind label text for legibility"
+                            >
+                              Halo {angleLabelDefaults.showHalo ? 'On' : 'Off'}
+                            </button>
+                          </div>
+
+                          <div
+                            className={
+                              isHorizontalSettings
+                                ? 'w-[1px] h-7 bg-slate-200 dark:bg-slate-700 shrink-0'
+                                : 'w-full h-[1px] bg-slate-200 dark:bg-slate-700'
+                            }
+                          />
+
+                          {/* Color Swatches */}
+                          <div
+                            className={
+                              isHorizontalSettings
+                                ? 'flex items-center gap-1 shrink-0'
+                                : 'grid grid-cols-3 gap-1 w-full justify-items-center py-0.5'
+                            }
+                          >
+                            {PEN_COLORS.slice(0, 5).map((rawC, idx) => {
+                              const c = theme === 'dark' && idx === 0 ? '#F8FAFC' : rawC;
+                              const active = angleLabelDefaults.color === c;
+                              return (
+                                <button
+                                  key={c}
+                                  type="button"
+                                  onClick={() =>
+                                    setAngleLabelDefaults((d) => ({ ...d, color: c }))
+                                  }
+                                  style={{ backgroundColor: c }}
+                                  className={`w-5.5 h-5.5 rounded-full border transition-transform shrink-0 ${
+                                    active
+                                      ? 'ring-2 ring-[#155DFC] ring-offset-1 dark:ring-offset-slate-900 scale-105'
+                                      : 'border-slate-300 dark:border-slate-600 hover:scale-105'
+                                  }`}
+                                  title={`Angle label color ${c}`}
+                                />
+                              );
+                            })}
+                            <label
+                              className="w-5.5 h-5.5 rounded-full cursor-pointer border border-slate-300 dark:border-slate-600 overflow-hidden flex items-center justify-center bg-gradient-to-tr from-rose-500 via-amber-400 to-sky-500 hover:scale-105 transition-transform shrink-0"
+                              title="Custom angle label color"
+                            >
+                              <input
+                                type="color"
+                                value={angleLabelDefaults.color}
+                                onChange={(e) =>
+                                  setAngleLabelDefaults((d) => ({ ...d, color: e.target.value }))
+                                }
+                                className="opacity-0 w-full h-full cursor-pointer"
+                                aria-label="Custom angle label color"
+                              />
+                            </label>
+                          </div>
+
+                          <div
+                            className={
+                              isHorizontalSettings
+                                ? 'w-[1px] h-7 bg-slate-200 dark:bg-slate-700 shrink-0'
+                                : 'w-full h-[1px] bg-slate-200 dark:bg-slate-700'
+                            }
+                          />
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              closeAllToolMenus();
+                              setToolMode('select');
+                            }}
+                            className={`${
+                              isHorizontalSettings ? 'px-2.5 py-1.5 shrink-0' : 'w-full py-1.5'
+                            } rounded-xl text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center gap-1 transition-colors`}
+                            title="Switch to Select Tool"
+                          >
+                            <MousePointer2 className="w-3.5 h-3.5 text-[#155DFC] dark:text-blue-400" />
+                            <span>Select</span>
+                          </button>
+                        </>
                       ) : (
                         <>
                           {/* Eraser Sizes */}
@@ -4408,6 +4765,79 @@ export default function App() {
                       ),
                     }),
                     pushUndo,
+                  );
+                }}
+              />
+            )}
+
+          {/* Selected Angle Measure Customization Bar — Available in Edit & Present Mode */}
+          {!isReadOnlyLink &&
+            selectedElement &&
+            selectedElement.kind === 'angle-label' && (
+              <AngleLabelInspectorBar
+                angleLabel={selectedElement}
+                isDark={theme === 'dark'}
+                onChange={(patch, pushUndo = true) => {
+                  const nextDisplayMode = patch.displayMode ?? selectedElement.displayMode;
+                  const nextVariableText = patch.variableText ?? selectedElement.variableText;
+                  const nextShowDeg = patch.showDegreeSymbol ?? selectedElement.showDegreeSymbol;
+                  const nextPrecision = patch.precision ?? selectedElement.precision;
+                  const nextShowArc = patch.showArc ?? selectedElement.showArc;
+                  const nextArcRadius = patch.arcRadius ?? selectedElement.arcRadius;
+                  const nextArcStyle = patch.arcStyle ?? selectedElement.arcStyle;
+                  const nextColor = patch.color ?? selectedElement.color;
+                  const nextFontSize = patch.fontSize ?? selectedElement.fontSize;
+                  const nextShowHalo = patch.showHalo ?? selectedElement.showHalo ?? true;
+                  const nextOffX = patch.labelOffsetX ?? selectedElement.labelOffsetX ?? 0;
+                  const nextOffY = patch.labelOffsetY ?? selectedElement.labelOffsetY ?? 0;
+
+                  setAngleLabelDefaults({
+                    displayMode: nextDisplayMode,
+                    variableText: nextVariableText,
+                    showDegreeSymbol: nextShowDeg,
+                    precision: nextPrecision,
+                    showArc: nextShowArc,
+                    arcRadius: nextArcRadius,
+                    arcStyle: nextArcStyle,
+                    color: nextColor,
+                    fontSize: nextFontSize,
+                    showHalo: nextShowHalo,
+                  });
+
+                  const bounds = computeAngleLabelBounds(
+                    selectedElement.vx,
+                    selectedElement.vy,
+                    selectedElement.startAngleRad,
+                    selectedElement.sweepRad,
+                    selectedElement.measureDeg,
+                    nextArcRadius,
+                    nextArcStyle,
+                    nextFontSize,
+                    nextOffX,
+                    nextOffY,
+                  );
+
+                  handleSlideChange(
+                    (prev) => ({
+                      ...prev,
+                      elements: prev.elements.map((el) =>
+                        el.id === selectedElement.id && el.kind === 'angle-label'
+                          ? { ...el, ...patch, ...bounds }
+                          : el,
+                      ),
+                    }),
+                    pushUndo,
+                  );
+                }}
+                onDelete={() => {
+                  const removeId = selectedElement.id;
+                  setSelectedElementId(null);
+                  handleSlideChange(
+                    (prev) => ({
+                      ...prev,
+                      elements: prev.elements.filter((el) => el.id !== removeId),
+                    }),
+                    true,
                   );
                 }}
               />
@@ -5892,7 +6322,7 @@ function ShapeInspectorBar({
                 <button
                   key={preset}
                   type="button"
-                  onClick={() => onChange({ angleMeasure: preset })}
+                  onClick={() => onChange({ angleMeasure: preset, anglePoints: undefined })}
                   className={`px-2 py-1 rounded-lg font-mono-math text-xs transition-colors ${
                     Math.abs(measure - preset) < 0.01
                       ? 'bg-blue-700 text-white'
@@ -5908,7 +6338,9 @@ function ShapeInspectorBar({
                 max={355}
                 step={1}
                 value={measure}
-                onChange={(e) => onChange({ angleMeasure: Number(e.target.value) })}
+                onChange={(e) =>
+                  onChange({ angleMeasure: Number(e.target.value), anglePoints: undefined })
+                }
                 className="w-24 accent-[#155DFC] cursor-pointer"
                 aria-label="Angle measure slider"
               />
@@ -5921,7 +6353,10 @@ function ShapeInspectorBar({
                 onChange={(e) => {
                   const val = parseFloat(e.target.value);
                   if (Number.isFinite(val)) {
-                    onChange({ angleMeasure: Math.max(1, Math.min(355, val)) });
+                    onChange({
+                      angleMeasure: Math.max(1, Math.min(355, val)),
+                      anglePoints: undefined,
+                    });
                   }
                 }}
                 className="w-14 h-7 px-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs font-mono-math text-slate-800 dark:text-slate-100"
@@ -6151,6 +6586,307 @@ function ShapeInspectorBar({
           </div>
         </>
       )}
+
+      {(shape.vertices || shape.anglePoints || shape.tailTip) && (
+        <>
+          <div className="h-5 w-[1px] bg-slate-200 dark:bg-slate-700" />
+          <button
+            type="button"
+            onClick={() =>
+              onChange({ vertices: undefined, anglePoints: undefined, tailTip: undefined })
+            }
+            className="px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-300/70 dark:border-amber-700/70 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-xs font-semibold inline-flex items-center gap-1"
+            title="Reset custom dragged vertices back to default shape"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Reset Shape</span>
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+function AngleLabelInspectorBar({
+  angleLabel,
+  isDark = false,
+  onChange,
+  onDelete,
+}: {
+  angleLabel: AngleLabelElement;
+  isDark?: boolean;
+  onChange: (patch: Partial<AngleLabelElement>, pushUndo?: boolean) => void;
+  onDelete: () => void;
+}) {
+  const hasRadiusUndoRef = useRef(false);
+  const measuredWhole = Math.round(angleLabel.measureDeg);
+  const hasOffset =
+    Math.abs(angleLabel.labelOffsetX ?? 0) > 0.5 ||
+    Math.abs(angleLabel.labelOffsetY ?? 0) > 0.5;
+
+  return (
+    <div
+      onPointerDown={(e) => e.stopPropagation()}
+      className="absolute top-3 right-3 z-20 bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-lg px-4 py-2 flex flex-wrap items-center gap-2.5 text-sm max-w-[94vw]"
+    >
+      {/* Mode: Measure vs Variable */}
+      <div className="flex items-center bg-slate-100 dark:bg-slate-800 rounded-xl p-0.5">
+        <button
+          type="button"
+          onClick={() => onChange({ displayMode: 'measure' })}
+          className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
+            angleLabel.displayMode === 'measure'
+              ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
+              : 'text-slate-600 dark:text-slate-300'
+          }`}
+          title="Display measured angle in degrees"
+        >
+          Measure ({measuredWhole}°)
+        </button>
+        <button
+          type="button"
+          onClick={() => onChange({ displayMode: 'variable' })}
+          className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
+            angleLabel.displayMode === 'variable'
+              ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
+              : 'text-slate-600 dark:text-slate-300'
+          }`}
+          title="Display algebraic variable or expression"
+        >
+          Variable
+        </button>
+      </div>
+
+      {/* Measure precision or Variable editor */}
+      {angleLabel.displayMode === 'measure' ? (
+        <div className="flex items-center gap-1">
+          {(['int', 'tenth'] as const).map((prec) => (
+            <button
+              key={prec}
+              type="button"
+              onClick={() => onChange({ precision: prec })}
+              className={`px-2 py-1 rounded-lg font-mono-math text-xs transition-colors ${
+                angleLabel.precision === prec
+                  ? 'bg-blue-700 text-white'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
+              }`}
+              title={prec === 'int' ? 'Round to whole degree' : 'Show tenths (0.1°)'}
+            >
+              {prec === 'int' ? '1°' : '0.1°'}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-1">
+          {['x', 'y', 'z', 'θ', 'α', 'β'].map((v) => (
+            <button
+              key={v}
+              type="button"
+              onClick={() => onChange({ variableText: v })}
+              className={`px-2 py-1 rounded-lg font-mono-math text-xs transition-colors ${
+                angleLabel.variableText === v
+                  ? 'bg-blue-700 text-white'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
+              }`}
+            >
+              {v}
+            </button>
+          ))}
+          <input
+            type="text"
+            value={angleLabel.variableText}
+            onChange={(e) => onChange({ variableText: e.target.value })}
+            placeholder="e.g. 2x + 10"
+            className="w-24 h-7 px-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs font-mono-math text-slate-800 dark:text-slate-100 focus:outline-none focus:border-blue-600"
+            aria-label="Angle variable or expression"
+          />
+        </div>
+      )}
+
+      <button
+        type="button"
+        onClick={() => onChange({ showDegreeSymbol: !angleLabel.showDegreeSymbol })}
+        className={`px-2 py-1 rounded-lg text-xs font-medium border transition-colors ${
+          angleLabel.showDegreeSymbol
+            ? 'bg-blue-700 text-white border-blue-700'
+            : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600'
+        }`}
+        title="Show or hide degree symbol (°)"
+      >
+        °
+      </button>
+
+      <div className="h-5 w-[1px] bg-slate-200 dark:bg-slate-700" />
+
+      {/* Arc Controls */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => onChange({ showArc: !angleLabel.showArc })}
+          className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
+            angleLabel.showArc
+              ? 'bg-blue-700 text-white border-blue-700'
+              : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600'
+          }`}
+          title="Show or hide angle arc drawing"
+        >
+          Arc: {angleLabel.showArc ? 'On' : 'Off'}
+        </button>
+        {angleLabel.showArc && (
+          <>
+            <div className="flex items-center bg-slate-100 dark:bg-slate-800 rounded-xl p-0.5">
+              {(
+                [
+                  { id: 'auto', label: 'Auto 90°' },
+                  { id: 'single', label: '1' },
+                  { id: 'double', label: '2' },
+                  { id: 'triple', label: '3' },
+                ] as const
+              ).map((st) => (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => onChange({ arcStyle: st.id })}
+                  className={`px-2 py-1 rounded-lg text-xs font-medium transition-colors ${
+                    angleLabel.arcStyle === st.id
+                      ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                  title={
+                    st.id === 'auto'
+                      ? 'Right-angle square at 90°, single arc otherwise'
+                      : `${st.label} congruent arc(s)`
+                  }
+                >
+                  {st.label}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center gap-1" title="Arc radius">
+              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                R
+              </span>
+              <input
+                type="range"
+                min={12}
+                max={64}
+                step={2}
+                value={angleLabel.arcRadius}
+                onPointerDown={() => {
+                  hasRadiusUndoRef.current = false;
+                }}
+                onChange={(e) => {
+                  const pushUndo = !hasRadiusUndoRef.current;
+                  hasRadiusUndoRef.current = true;
+                  onChange({ arcRadius: Number(e.target.value) }, pushUndo);
+                }}
+                className="w-16 accent-[#155DFC] cursor-pointer"
+                aria-label="Angle arc radius"
+              />
+            </div>
+          </>
+        )}
+      </div>
+
+      <div className="h-5 w-[1px] bg-slate-200 dark:bg-slate-700" />
+
+      {/* Text Size */}
+      <div className="flex items-center gap-1">
+        <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Size:</span>
+        {[12, 15, 19, 24].map((sz) => (
+          <button
+            key={sz}
+            type="button"
+            onClick={() => onChange({ fontSize: sz })}
+            className={`px-2 py-1 rounded-lg font-mono-math text-xs transition-colors ${
+              angleLabel.fontSize === sz
+                ? 'bg-blue-700 text-white'
+                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
+            }`}
+          >
+            {sz}
+          </button>
+        ))}
+        <input
+          type="number"
+          min={10}
+          max={40}
+          value={angleLabel.fontSize}
+          onChange={(e) => {
+            const val = Math.round(Number(e.target.value));
+            if (Number.isFinite(val)) {
+              onChange({ fontSize: Math.max(10, Math.min(40, val)) });
+            }
+          }}
+          className="w-12 h-7 px-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs font-mono-math text-center text-slate-800 dark:text-slate-100"
+          aria-label="Angle label font size"
+        />
+      </div>
+
+      <div className="h-5 w-[1px] bg-slate-200 dark:bg-slate-700" />
+
+      {/* Color & Halo */}
+      <div className="flex items-center gap-1.5">
+        {PEN_COLORS.slice(0, 7).map((rawC, idx) => {
+          const c = isDark && idx === 0 ? '#F8FAFC' : rawC;
+          return (
+            <button
+              key={c}
+              type="button"
+              onClick={() => onChange({ color: c })}
+              style={{ backgroundColor: c }}
+              className={`w-6 h-6 rounded-full border ${
+                angleLabel.color === c
+                  ? 'ring-2 ring-blue-600 ring-offset-1 dark:ring-offset-slate-900'
+                  : 'border-slate-300 dark:border-slate-600'
+              }`}
+              title={`Label color ${c}`}
+            />
+          );
+        })}
+        <input
+          type="color"
+          value={angleLabel.color}
+          onChange={(e) => onChange({ color: e.target.value })}
+          className="w-6 h-6 rounded cursor-pointer border border-slate-300 dark:border-slate-600"
+          title="Custom angle label color"
+        />
+        <button
+          type="button"
+          onClick={() => onChange({ showHalo: !(angleLabel.showHalo ?? true) })}
+          className={`px-2 py-1 rounded-lg text-xs font-medium border transition-colors ${
+            (angleLabel.showHalo ?? true)
+              ? 'bg-blue-700 text-white border-blue-700'
+              : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600'
+          }`}
+          title="Toggle background pill behind label text"
+        >
+          Halo
+        </button>
+      </div>
+
+      {hasOffset && (
+        <button
+          type="button"
+          onClick={() => onChange({ labelOffsetX: 0, labelOffsetY: 0 })}
+          className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200"
+          title="Snap label text back to angle bisector"
+        >
+          Reset Pos
+        </button>
+      )}
+
+      <div className="h-5 w-[1px] bg-slate-200 dark:bg-slate-700" />
+
+      <button
+        type="button"
+        onClick={onDelete}
+        className="px-2.5 py-1 rounded-lg bg-red-50 dark:bg-red-950/60 text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/60 text-xs font-semibold inline-flex items-center gap-1"
+        title="Remove this angle measure"
+      >
+        <Trash2 className="w-3.5 h-3.5" />
+        <span>Remove</span>
+      </button>
     </div>
   );
 }

@@ -3,7 +3,7 @@ import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { jsPDF } from 'jspdf';
 import type { Deck, Slide } from '../types/board';
 import { createId, evaluateMathExpr, getTextFontCss, resolveShapeFill } from './mathUtils';
-import { drawShapeOnCanvas2D } from './shapeCanvasRenderer';
+import { drawAngleLabelOnCanvas2D, drawShapeOnCanvas2D } from './shapeCanvasRenderer';
 import { renderStrokesSeamless } from './strokeRenderer';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -118,7 +118,14 @@ export async function renderSlideToCanvas(slide: Slide, width = 1280, height = 7
     } else if (el.kind === 'shape') {
       const cx = el.x + el.w / 2;
       const cy = el.y + el.h / 2;
-      if (el.rotation && el.shapeKind !== 'line' && el.shapeKind !== 'arrow' && el.shapeKind !== 'double-arrow' && el.shapeKind !== 'dashed-line') {
+      if (
+        el.rotation &&
+        el.shapeKind !== 'line' &&
+        el.shapeKind !== 'arrow' &&
+        el.shapeKind !== 'double-arrow' &&
+        el.shapeKind !== 'dashed-line' &&
+        el.shapeKind !== 'dotted-line'
+      ) {
         ctx.translate(cx, cy);
         ctx.rotate((el.rotation * Math.PI) / 180);
         ctx.translate(-cx, -cy);
@@ -150,7 +157,12 @@ export async function renderSlideToCanvas(slide: Slide, width = 1280, height = 7
         gridCols: el.gridCols ?? 3,
         fractionNum: el.fractionNum ?? 1,
         fractionDen: el.fractionDen ?? 4,
+        vertices: el.vertices,
+        anglePoints: el.anglePoints,
+        tailTip: el.tailTip,
       });
+    } else if (el.kind === 'angle-label') {
+      drawAngleLabelOnCanvas2D(ctx, el, isDarkBg, adaptExportColor(el.color, isDarkBg));
     } else if (el.kind === 'text') {
       const textCol = adaptExportColor(el.color, isDarkBg);
       ctx.fillStyle = textCol;

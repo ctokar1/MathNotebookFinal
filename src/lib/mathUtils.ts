@@ -1,4 +1,4 @@
-import type { FontFamilyOption, ShapeKind, StrokePoint } from '../types/board';
+import type { FontFamilyOption, ShapeElement, ShapeKind, StrokePoint } from '../types/board';
 
 export const TEXT_FONT_OPTIONS: {
   value: FontFamilyOption;
@@ -1068,5 +1068,437 @@ export function computeAngleGeometry(
     labelText,
   };
 }
+
+export interface Point2D {
+  x: number;
+  y: number;
+}
+
+export function rotatePointAround(
+  px: number,
+  py: number,
+  cx: number,
+  cy: number,
+  deg: number,
+): Point2D {
+  if (!deg) return { x: px, y: py };
+  const rad = (deg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const dx = px - cx;
+  const dy = py - cy;
+  return {
+    x: cx + dx * cos - dy * sin,
+    y: cy + dx * sin + dy * cos,
+  };
+}
+
+export function localToWorldPoint(
+  el: { x: number; y: number; w: number; h: number; rotation?: number },
+  lx: number,
+  ly: number,
+): Point2D {
+  const cx = el.x + el.w / 2;
+  const cy = el.y + el.h / 2;
+  return rotatePointAround(el.x + lx, el.y + ly, cx, cy, el.rotation ?? 0);
+}
+
+export function getDefaultShapeVerticesNormalized(
+  kind: ShapeKind,
+  w: number,
+  h: number,
+): Point2D[] | null {
+  switch (kind) {
+    case 'triangle':
+      return [
+        { x: 0.5, y: 0 },
+        { x: 0, y: 1 },
+        { x: 1, y: 1 },
+      ];
+    case 'right-triangle':
+      return [
+        { x: 0, y: 0 },
+        { x: 0, y: 1 },
+        { x: 1, y: 1 },
+      ];
+    case 'diamond':
+      return [
+        { x: 0.5, y: 0 },
+        { x: 1, y: 0.5 },
+        { x: 0.5, y: 1 },
+        { x: 0, y: 0.5 },
+      ];
+    case 'parallelogram':
+      return [
+        { x: 0.22, y: 0 },
+        { x: 1, y: 0 },
+        { x: 0.78, y: 1 },
+        { x: 0, y: 1 },
+      ];
+    case 'trapezoid':
+      return [
+        { x: 0.2, y: 0 },
+        { x: 0.8, y: 0 },
+        { x: 1, y: 1 },
+        { x: 0, y: 1 },
+      ];
+    case 'pentagon':
+      return getRegularPolygonVertices(5, 1, 1);
+    case 'hexagon':
+      return getRegularPolygonVertices(6, 1, 1);
+    case 'octagon':
+      return getRegularPolygonVertices(8, 1, 1, Math.PI / 8);
+    case 'star':
+      return getStarVertices(5, 1, 1, 0.42);
+    case 'abs-v':
+      return [
+        { x: 0.03, y: 0.04 },
+        { x: 0.5, y: 0.96 },
+        { x: 0.97, y: 0.04 },
+      ];
+    case 'parabola':
+      return [
+        { x: 0.03, y: 0.04 },
+        { x: 0.5, y: 0.96 },
+        { x: 0.97, y: 0.04 },
+      ];
+    case 'perpendicular': {
+      const safeH = Math.max(20, Math.abs(h));
+      const baseY = (safeH - 4) / safeH;
+      const topY = 4 / safeH;
+      return [
+        { x: 0, y: baseY },
+        { x: 0.5, y: baseY },
+        { x: 1, y: baseY },
+        { x: 0.5, y: topY },
+      ];
+    }
+    default:
+      return null;
+  }
+}
+
+export function getShapeVerticesLocal(
+  kind: ShapeKind,
+  w: number,
+  h: number,
+  customVertices?: Point2D[],
+): Point2D[] | null {
+  const norm =
+    customVertices && customVertices.length >= 2
+      ? customVertices
+      : getDefaultShapeVerticesNormalized(kind, w, h);
+  if (!norm) return null;
+  return norm.map((p) => ({ x: p.x * w, y: p.y * h }));
+}
+
+export function getDefaultAnglePointsNormalized(
+  w: number,
+  h: number,
+  angleMeasure = 45,
+): [Point2D, Point2D, Point2D] {
+  const rw = Math.max(4, Math.abs(w));
+  const rh = Math.max(4, Math.abs(h));
+  const g = computeAngleGeometry(rw, rh, angleMeasure);
+  return [
+    { x: g.p1x / rw, y: g.p1y / rh },
+    { x: g.vx / rw, y: g.vy / rh },
+    { x: g.p2x / rw, y: g.p2y / rh },
+  ];
+}
+
+export function computeAngleFromThreePoints(
+  p1: Point2D,
+  v: Point2D,
+  p2: Point2D,
+): {
+  deg: number;
+  startAngleRad: number;
+  sweepRad: number;
+  vx: number;
+  vy: number;
+  p1x: number;
+  p1y: number;
+  p2x: number;
+  p2y: number;
+  arcR: number;
+  arcStartX: number;
+  arcStartY: number;
+  arcEndX: number;
+  arcEndY: number;
+  largeArc: boolean;
+  isRightAngle: boolean;
+  sqP1: Point2D;
+  sqCorner: Point2D;
+  sqP2: Point2D;
+  labelX: number;
+  labelY: number;
+  labelText: string;
+} {
+  const a1 = Math.atan2(p1.y - v.y, p1.x - v.x);
+  const a2 = Math.atan2(p2.y - v.y, p2.x - v.x);
+  const twoPi = Math.PI * 2;
+  const cwFrom1To2 = (((a2 - a1) % twoPi) + twoPi) % twoPi;
+
+  let startAngleRad = a1;
+  let sweepRad = cwFrom1To2;
+  if (cwFrom1To2 > Math.PI) {
+    startAngleRad = a2;
+    sweepRad = twoPi - cwFrom1To2;
+  }
+
+  const deg = Math.max(0.1, Math.min(180, (sweepRad * 180) / Math.PI));
+  const len1 = Math.max(1, Math.hypot(p1.x - v.x, p1.y - v.y));
+  const len2 = Math.max(1, Math.hypot(p2.x - v.x, p2.y - v.y));
+  const arcR = Math.max(10, Math.min(36, Math.min(len1, len2) * 0.36));
+
+  const endAngleRad = startAngleRad + sweepRad;
+  const arcStartX = v.x + arcR * Math.cos(startAngleRad);
+  const arcStartY = v.y + arcR * Math.sin(startAngleRad);
+  const arcEndX = v.x + arcR * Math.cos(endAngleRad);
+  const arcEndY = v.y + arcR * Math.sin(endAngleRad);
+
+  const isRightAngle = Math.abs(deg - 90) < 0.8;
+  const sq = Math.min(16, arcR);
+  const u1x = Math.cos(startAngleRad);
+  const u1y = Math.sin(startAngleRad);
+  const u2x = Math.cos(endAngleRad);
+  const u2y = Math.sin(endAngleRad);
+  const sqP1 = { x: v.x + sq * u1x, y: v.y + sq * u1y };
+  const sqCorner = { x: v.x + sq * (u1x + u2x), y: v.y + sq * (u1y + u2y) };
+  const sqP2 = { x: v.x + sq * u2x, y: v.y + sq * u2y };
+
+  const bisector = startAngleRad + sweepRad / 2;
+  const labelDist = isRightAngle ? arcR * 1.45 + 12 : deg < 28 ? arcR + 22 : arcR + 16;
+  const labelX = v.x + labelDist * Math.cos(bisector);
+  const labelY = v.y + labelDist * Math.sin(bisector);
+  const rounded = Math.round(deg * 10) / 10;
+  const displayDeg = Math.abs(rounded - Math.round(rounded)) < 0.15 ? Math.round(rounded) : rounded;
+  const labelText = `${displayDeg}°`;
+
+  return {
+    deg: displayDeg,
+    startAngleRad,
+    sweepRad,
+    vx: v.x,
+    vy: v.y,
+    p1x: p1.x,
+    p1y: p1.y,
+    p2x: p2.x,
+    p2y: p2.y,
+    arcR,
+    arcStartX,
+    arcStartY,
+    arcEndX,
+    arcEndY,
+    largeArc: sweepRad > Math.PI,
+    isRightAngle,
+    sqP1,
+    sqCorner,
+    sqP2,
+    labelX,
+    labelY,
+    labelText,
+  };
+}
+
+export interface ShapeControlHandle {
+  id: string;
+  x: number;
+  y: number;
+  kind: 'vertex' | 'angle-point' | 'transversal-end' | 'tail-tip';
+  index: number;
+  label?: string;
+}
+
+export function getShapeControlHandles(shape: ShapeElement): ShapeControlHandle[] {
+  const handles: ShapeControlHandle[] = [];
+  if (shape.shapeKind === 'angle-acute') {
+    const pts =
+      shape.anglePoints ??
+      getDefaultAnglePointsNormalized(shape.w, shape.h, shape.angleMeasure ?? 45);
+    pts.forEach((p, idx) => {
+      const world = localToWorldPoint(shape, p.x * shape.w, p.y * shape.h);
+      handles.push({
+        id: `angle-pt-${idx}`,
+        x: world.x,
+        y: world.y,
+        kind: 'angle-point',
+        index: idx,
+        label: idx === 1 ? 'Vertex' : `Ray ${idx === 0 ? '1' : '2'}`,
+      });
+    });
+    return handles;
+  }
+
+  if (shape.shapeKind === 'parallel-lines' && shape.showTransversal) {
+    const seg = computeTransversalSegment(
+      shape.w,
+      shape.h,
+      shape.transversalAngle ?? 65,
+    );
+    const p1 = localToWorldPoint(shape, seg.x1, seg.y1);
+    const p2 = localToWorldPoint(shape, seg.x2, seg.y2);
+    handles.push(
+      { id: 'trans-0', x: p1.x, y: p1.y, kind: 'transversal-end', index: 0, label: 'Transversal angle' },
+      { id: 'trans-1', x: p2.x, y: p2.y, kind: 'transversal-end', index: 1, label: 'Transversal angle' },
+    );
+    return handles;
+  }
+
+  if (shape.shapeKind === 'speech-bubble') {
+    const tip = shape.tailTip ?? { x: 0.18, y: 1 };
+    const world = localToWorldPoint(shape, tip.x * shape.w, tip.y * shape.h);
+    handles.push({
+      id: 'tail-tip',
+      x: world.x,
+      y: world.y,
+      kind: 'tail-tip',
+      index: 0,
+      label: 'Tail pointer',
+    });
+    return handles;
+  }
+
+  const verts = getShapeVerticesLocal(shape.shapeKind, shape.w, shape.h, shape.vertices);
+  if (verts) {
+    verts.forEach((v, idx) => {
+      const world = localToWorldPoint(shape, v.x, v.y);
+      handles.push({
+        id: `vertex-${idx}`,
+        x: world.x,
+        y: world.y,
+        kind: 'vertex',
+        index: idx,
+      });
+    });
+  }
+  return handles;
+}
+
+export function applyShapeControlHandleDrag(
+  shape: ShapeElement,
+  handle: ShapeControlHandle,
+  newWorldX: number,
+  newWorldY: number,
+): Partial<ShapeElement> {
+  if (handle.kind === 'vertex') {
+    const localVerts = getShapeVerticesLocal(
+      shape.shapeKind,
+      shape.w,
+      shape.h,
+      shape.vertices,
+    );
+    if (!localVerts) return {};
+    const worldPts = localVerts.map((v) => localToWorldPoint(shape, v.x, v.y));
+    worldPts[handle.index] = { x: newWorldX, y: newWorldY };
+
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const p of worldPts) {
+      if (p.x < minX) minX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y > maxY) maxY = p.y;
+    }
+
+    const spanX = maxX - minX;
+    const spanY = maxY - minY;
+    const nextW = Math.max(4, spanX);
+    const nextH = Math.max(4, spanY);
+    const nextX = spanX < 4 ? (minX + maxX) / 2 - nextW / 2 : minX;
+    const nextY = spanY < 4 ? (minY + maxY) / 2 - nextH / 2 : minY;
+
+    const normalized = worldPts.map((p) => ({
+      x: (p.x - nextX) / nextW,
+      y: (p.y - nextY) / nextH,
+    }));
+
+    return {
+      x: nextX,
+      y: nextY,
+      w: nextW,
+      h: nextH,
+      rotation: 0,
+      vertices: normalized,
+    };
+  }
+
+  if (handle.kind === 'angle-point') {
+    const normPts =
+      shape.anglePoints ??
+      getDefaultAnglePointsNormalized(shape.w, shape.h, shape.angleMeasure ?? 45);
+    const worldPts: [Point2D, Point2D, Point2D] = [
+      localToWorldPoint(shape, normPts[0].x * shape.w, normPts[0].y * shape.h),
+      localToWorldPoint(shape, normPts[1].x * shape.w, normPts[1].y * shape.h),
+      localToWorldPoint(shape, normPts[2].x * shape.w, normPts[2].y * shape.h),
+    ];
+    worldPts[handle.index] = { x: newWorldX, y: newWorldY };
+
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const p of worldPts) {
+      if (p.x < minX) minX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y > maxY) maxY = p.y;
+    }
+
+    const spanX = maxX - minX;
+    const spanY = maxY - minY;
+    const nextW = Math.max(12, spanX);
+    const nextH = Math.max(12, spanY);
+    const nextX = spanX < 12 ? (minX + maxX) / 2 - nextW / 2 : minX;
+    const nextY = spanY < 12 ? (minY + maxY) / 2 - nextH / 2 : minY;
+
+    const nextAnglePts: [Point2D, Point2D, Point2D] = [
+      { x: (worldPts[0].x - nextX) / nextW, y: (worldPts[0].y - nextY) / nextH },
+      { x: (worldPts[1].x - nextX) / nextW, y: (worldPts[1].y - nextY) / nextH },
+      { x: (worldPts[2].x - nextX) / nextW, y: (worldPts[2].y - nextY) / nextH },
+    ];
+
+    const computed = computeAngleFromThreePoints(worldPts[0], worldPts[1], worldPts[2]);
+    return {
+      x: nextX,
+      y: nextY,
+      w: nextW,
+      h: nextH,
+      rotation: 0,
+      anglePoints: nextAnglePts,
+      angleMeasure: computed.deg,
+    };
+  }
+
+  if (handle.kind === 'transversal-end') {
+    const cx = shape.x + shape.w / 2;
+    const cy = shape.y + shape.h / 2;
+    const unrot = rotatePointAround(newWorldX, newWorldY, cx, cy, -(shape.rotation ?? 0));
+    let dx = unrot.x - cx;
+    let dy = cy - unrot.y; // y up
+    if (dy < 0) {
+      dx = -dx;
+      dy = -dy;
+    }
+    const rawDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+    const clampedDeg = Math.round(Math.max(15, Math.min(165, rawDeg)));
+    return { transversalAngle: clampedDeg };
+  }
+
+  if (handle.kind === 'tail-tip') {
+    const cx = shape.x + shape.w / 2;
+    const cy = shape.y + shape.h / 2;
+    const unrot = rotatePointAround(newWorldX, newWorldY, cx, cy, -(shape.rotation ?? 0));
+    const normX = Math.max(0.06, Math.min(0.94, (unrot.x - shape.x) / Math.max(20, shape.w)));
+    const normY = Math.max(0.84, Math.min(1.5, (unrot.y - shape.y) / Math.max(20, shape.h)));
+    return { tailTip: { x: normX, y: normY } };
+  }
+
+  return {};
+}
+
 
 

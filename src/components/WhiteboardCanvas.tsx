@@ -23,11 +23,13 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AngleLabelElement,
   BoardElement,
   CurtainState,
   InputGestureSettings,
   PenType,
   PlottedPoint,
+  ShapeElement,
   ShapeKind,
   Slide,
   Stroke,
@@ -35,6 +37,8 @@ import type {
   ToolMode,
 } from '../types/board';
 import {
+  applyShapeControlHandleDrag,
+  computeAngleFromThreePoints,
   computeAngleGeometry,
   computeAxesGeometry,
   computeNumberLineGeometry,
@@ -45,6 +49,8 @@ import {
   doesBoxOverlapPolygon,
   doesStrokeIntersectPolygon,
   getRegularPolygonVertices,
+  getShapeControlHandles,
+  getShapeVerticesLocal,
   getStarVertices,
   getStrokeBounds,
   getTextFontCss,
@@ -52,8 +58,19 @@ import {
   pointDistance,
   recognizeGeometricShape,
   resolveShapeFill,
+  rotatePointAround,
   splitStrokeByEraser,
+  type ShapeControlHandle,
 } from '../lib/mathUtils';
+import {
+  buildAngleLabelSvgArcPath,
+  computeAngleLabelBounds,
+  computeAngleLabelVisual,
+  extractSlideSegments,
+  findAngleSectorAtPoint,
+  formatAngleLabelText,
+  type AngleSectorCandidate,
+} from '../lib/angleLabelUtils';
 import { drawShapeOnCanvas2D } from '../lib/shapeCanvasRenderer';
 import { getBoardToolCursor } from '../lib/toolCursors';
 import {
@@ -81,6 +98,32 @@ export function isLineShapeKind(kind: ShapeKind): boolean {
   );
 }
 
+export interface AngleLabelDefaults {
+  displayMode: 'measure' | 'variable';
+  variableText: string;
+  showDegreeSymbol: boolean;
+  precision: 'int' | 'tenth';
+  showArc: boolean;
+  arcRadius: number;
+  arcStyle: 'auto' | 'single' | 'double' | 'triple';
+  color: string;
+  fontSize: number;
+  showHalo: boolean;
+}
+
+const DEFAULT_ANGLE_LABEL_SETTINGS: AngleLabelDefaults = {
+  displayMode: 'measure',
+  variableText: 'x',
+  showDegreeSymbol: true,
+  precision: 'int',
+  showArc: true,
+  arcRadius: 26,
+  arcStyle: 'auto',
+  color: '#155DFC',
+  fontSize: 15,
+  showHalo: true,
+};
+
 interface WhiteboardCanvasProps {
   slide: Slide;
   toolMode: ToolMode;
@@ -99,6 +142,7 @@ interface WhiteboardCanvasProps {
   defaultGridCols?: number;
   defaultFractionNum?: number;
   defaultFractionDen?: number;
+  angleLabelDefaults?: AngleLabelDefaults;
   gestureSettings: InputGestureSettings;
   readOnly?: boolean;
   onChangeSlide: (updater: (prev: Slide) => Slide, pushUndo?: boolean) => void;
@@ -160,6 +204,7 @@ interface ElementMoveDrag {
   captured?: boolean;
   startClientX?: number;
   startClientY?: number;
+  attachedAngleIds?: string[];
 }
 
 interface ElementHandleDrag {
@@ -171,7 +216,9 @@ interface ElementHandleDrag {
     | 'text-scale-corner'
     | 'rotate'
     | 'line-start'
-    | 'line-end';
+    | 'line-end'
+    | 'shape-vertex'
+    | 'angle-label-offset';
   startWorldX: number;
   startWorldY: number;
   origX: number;
@@ -180,6 +227,10 @@ interface ElementHandleDrag {
   origH: number;
   origRot: number;
   origFontSize?: number;
+  shapeHandle?: ShapeControlHandle;
+  origShapeSnapshot?: ShapeElement;
+  origOffsetX?: number;
+  origOffsetY?: number;
 }
 
 interface StrokesDragState {
@@ -213,6 +264,7 @@ type ActiveThrow =
       vx: number;
       vy: number;
       lastTime: number;
+      attachedAngleIds?: string[];
     }
   | {
       kind: 'strokes';
@@ -384,6 +436,8 @@ function getElementKindLabel(el: BoardElement): string {
       return 'Audio';
     case 'webframe':
       return 'Web Frame';
+    case 'angle-label':
+      return 'Angle Label';
   }
 }
 
@@ -442,6 +496,13 @@ function cloneBoardElement(
     cloned.x = Math.round(Math.max(0, Math.min(maxX, cloned.x + step)));
     cloned.y = Math.round(Math.max(0, Math.min(maxY, cloned.y + step)));
   }
+  if (cloned.kind === 'angle-label') {
+    const dx = cloned.x - source.x;
+    const dy = cloned.y - source.y;
+    cloned.vx = Math.round((cloned.vx + dx) * 10) / 10;
+    cloned.vy = Math.round((cloned.vy + dy) * 10) / 10;
+    cloned.binding = undefined;
+  }
   return cloned;
 }
 
@@ -456,6 +517,23 @@ function isPointOnElement(
       distanceToSegmentSq(worldPt.x, worldPt.y, el.x, el.y, el.x + el.w, el.y + el.h) <=
       hitRadius * hitRadius
     );
+  }
+  if (el.kind === 'angle-label') {
+    const visual = computeAngleLabelVisual(el);
+    const labelHitR = Math.max(24, el.fontSize * 1.25) / Math.max(0.5, scale);
+    if (Math.hypot(worldPt.x - visual.labelX, worldPt.y - visual.labelY) <= labelHitR) {
+      return true;
+    }
+    const distV = Math.hypot(worldPt.x - el.vx, worldPt.y - el.vy);
+    const maxR = Math.max(22, el.arcRadius + 16 / Math.max(0.5, scale));
+    if (distV <= maxR) {
+      if (distV <= 14) return true;
+      const twoPi = Math.PI * 2;
+      const clickAng = Math.atan2(worldPt.y - el.vy, worldPt.x - el.vx);
+      const rel = (((clickAng - el.startAngleRad) % twoPi) + twoPi) % twoPi;
+      return rel <= el.sweepRad + 0.15;
+    }
+    return false;
   }
   const w = Math.abs(el.w);
   const h = Math.abs(el.h);
@@ -487,6 +565,7 @@ export function WhiteboardCanvas({
   defaultGridCols = 3,
   defaultFractionNum = 1,
   defaultFractionDen = 4,
+  angleLabelDefaults = DEFAULT_ANGLE_LABEL_SETTINGS,
   gestureSettings,
   readOnly = false,
   onChangeSlide,
@@ -540,6 +619,14 @@ export function WhiteboardCanvas({
   const hasPushedEraseUndoRef = useRef(false);
   const hasPushedDragUndoRef = useRef(false);
   const hoverWorldPtRef = useRef<{ x: number; y: number } | null>(null);
+  const hoverAngleSectorRef = useRef<{
+    candidate: AngleSectorCandidate | null;
+    existingId: string | null;
+  } | null>(null);
+  const slideSegments = useMemo(
+    () => (toolMode === 'angle-label' ? extractSlideSegments(slide) : []),
+    [toolMode, slide],
+  );
 
   const touchPointsRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchStartRef = useRef<{ dist: number; cx: number; cy: number; vp: typeof viewport } | null>(null);
@@ -1145,6 +1232,112 @@ export function WhiteboardCanvas({
         inkCtx.restore();
       }
 
+      // Live Angle Measure Sector Preview when hovering with Angle Measure tool
+      if (toolMode === 'angle-label' && !readOnly && hoverAngleSectorRef.current) {
+        const hoverInfo = hoverAngleSectorRef.current;
+        if (hoverInfo.existingId) {
+          const existing = slide.elements.find(
+            (el): el is AngleLabelElement =>
+              el.id === hoverInfo.existingId && el.kind === 'angle-label',
+          );
+          if (existing) {
+            const vis = computeAngleLabelVisual(existing);
+            inkCtx.save();
+            inkCtx.strokeStyle = '#EF4444';
+            inkCtx.fillStyle = 'rgba(239, 68, 68, 0.14)';
+            inkCtx.lineWidth = 2 / viewport.scale;
+            inkCtx.setLineDash([5 / viewport.scale, 4 / viewport.scale]);
+            inkCtx.beginPath();
+            inkCtx.moveTo(existing.vx, existing.vy);
+            inkCtx.arc(
+              existing.vx,
+              existing.vy,
+              existing.arcRadius + 4,
+              existing.startAngleRad,
+              existing.startAngleRad + existing.sweepRad,
+              false,
+            );
+            inkCtx.closePath();
+            inkCtx.fill();
+            inkCtx.stroke();
+
+            inkCtx.setLineDash([]);
+            inkCtx.font = `600 ${Math.max(11, 11 / Math.sqrt(viewport.scale))}px sans-serif`;
+            inkCtx.textAlign = 'center';
+            inkCtx.textBaseline = 'middle';
+            const badgeY = vis.labelY - existing.fontSize * 0.9 - 10;
+            inkCtx.fillStyle = '#EF4444';
+            inkCtx.beginPath();
+            inkCtx.roundRect(vis.labelX - 42, badgeY - 10, 84, 20, 5);
+            inkCtx.fill();
+            inkCtx.fillStyle = '#FFFFFF';
+            inkCtx.fillText('Click to remove', vis.labelX, badgeY);
+            inkCtx.restore();
+          }
+        } else if (hoverInfo.candidate) {
+          const cand = hoverInfo.candidate;
+          const previewDefaults = angleLabelDefaults ?? DEFAULT_ANGLE_LABEL_SETTINGS;
+          const previewR = Math.max(14, Math.min(48, previewDefaults.arcRadius || cand.arcRadius));
+          const previewText = formatAngleLabelText({
+            measureDeg: cand.measureDeg,
+            displayMode: previewDefaults.displayMode,
+            variableText: previewDefaults.variableText,
+            showDegreeSymbol: previewDefaults.showDegreeSymbol,
+            precision: previewDefaults.precision,
+          });
+          const bisector = cand.startAngleRad + cand.sweepRad / 2;
+          const labelDist = previewR + previewDefaults.fontSize * 0.95 + 10;
+          const lx = cand.vx + labelDist * Math.cos(bisector);
+          const ly = cand.vy + labelDist * Math.sin(bisector);
+          const previewColor = adaptColorForBoard(previewDefaults.color, isDarkBoard);
+
+          inkCtx.save();
+          inkCtx.fillStyle = 'rgba(21, 93, 252, 0.14)';
+          inkCtx.beginPath();
+          inkCtx.moveTo(cand.vx, cand.vy);
+          inkCtx.arc(
+            cand.vx,
+            cand.vy,
+            previewR + 4,
+            cand.startAngleRad,
+            cand.startAngleRad + cand.sweepRad,
+            false,
+          );
+          inkCtx.closePath();
+          inkCtx.fill();
+
+          if (previewDefaults.showArc) {
+            inkCtx.strokeStyle = previewColor;
+            inkCtx.lineWidth = 2.2;
+            inkCtx.setLineDash([5 / viewport.scale, 4 / viewport.scale]);
+            inkCtx.beginPath();
+            inkCtx.arc(
+              cand.vx,
+              cand.vy,
+              previewR,
+              cand.startAngleRad,
+              cand.startAngleRad + cand.sweepRad,
+              false,
+            );
+            inkCtx.stroke();
+          }
+
+          inkCtx.setLineDash([]);
+          inkCtx.font = `700 ${previewDefaults.fontSize}px 'IBM Plex Mono', monospace`;
+          inkCtx.textAlign = 'center';
+          inkCtx.textBaseline = 'middle';
+          const tw = inkCtx.measureText(previewText).width + 12;
+          const th = previewDefaults.fontSize * 1.25 + 6;
+          inkCtx.fillStyle = isDarkBoard ? 'rgba(15, 23, 42, 0.85)' : 'rgba(255, 255, 255, 0.9)';
+          inkCtx.beginPath();
+          inkCtx.roundRect(lx - tw / 2, ly - th / 2, tw, th, 5);
+          inkCtx.fill();
+          inkCtx.fillStyle = previewColor;
+          inkCtx.fillText(previewText, lx, ly);
+          inkCtx.restore();
+        }
+      }
+
       inkCtx.restore();
 
       // Crisp page outline
@@ -1158,6 +1351,7 @@ export function WhiteboardCanvas({
     effectiveBgColor,
     slide.backgroundType,
     slide.strokes,
+    slide.elements,
     pageHeight,
     viewport,
     shapeKind,
@@ -1171,6 +1365,7 @@ export function WhiteboardCanvas({
     defaultGridCols,
     defaultFractionNum,
     defaultFractionDen,
+    angleLabelDefaults,
     penColor,
     penSize,
     eraserSize,
@@ -1206,7 +1401,7 @@ export function WhiteboardCanvas({
   }, [redrawCanvas]);
 
   const applyElementDomTransform = useCallback(
-    (id: string, dx: number, dy: number, rot: number) => {
+    (id: string, dx: number, dy: number, rot: number, attachedAngleIds?: string[]) => {
       const transformValue = rot
         ? `translate3d(${dx}px, ${dy}px, 0) rotate(${rot}deg)`
         : `translate3d(${dx}px, ${dy}px, 0)`;
@@ -1219,6 +1414,21 @@ export function WhiteboardCanvas({
       if (overlayDom) {
         overlayDom.style.willChange = 'transform';
         overlayDom.style.transform = transformValue;
+      }
+      if (attachedAngleIds && attachedAngleIds.length > 0) {
+        const angTransform = `translate3d(${dx}px, ${dy}px, 0)`;
+        for (const angId of attachedAngleIds) {
+          const angDom = elementDomRefs.current.get(angId);
+          if (angDom) {
+            angDom.style.willChange = 'transform';
+            angDom.style.transform = angTransform;
+          }
+          const angOverlay = elementOverlayDomRefs.current.get(angId);
+          if (angOverlay) {
+            angOverlay.style.willChange = 'transform';
+            angOverlay.style.transform = angTransform;
+          }
+        }
       }
     },
     [],
@@ -1255,6 +1465,25 @@ export function WhiteboardCanvas({
           overlayDom.style.transform = baseTransform;
           overlayDom.style.willChange = '';
         }
+        latestSlideRef.current.elements.forEach((item) => {
+          if (
+            item.kind === 'angle-label' &&
+            item.binding &&
+            item.binding.ray1.sourceId === id &&
+            item.binding.ray2.sourceId === id
+          ) {
+            const angDom = elementDomRefs.current.get(item.id);
+            if (angDom) {
+              angDom.style.transform = '';
+              angDom.style.willChange = '';
+            }
+            const angOv = elementOverlayDomRefs.current.get(item.id);
+            if (angOv) {
+              angOv.style.transform = '';
+              angOv.style.willChange = '';
+            }
+          }
+        });
         return;
       }
       const nextX = Math.round((origX + dx) * 10) / 10;
@@ -1262,9 +1491,22 @@ export function WhiteboardCanvas({
       onChangeSlideRef.current(
         (prev) => ({
           ...prev,
-          elements: prev.elements.map((el) =>
-            el.id === id ? { ...el, x: nextX, y: nextY } : el,
-          ),
+          elements: prev.elements.map((el) => {
+            if (el.id !== id) return el;
+            if (el.kind === 'angle-label') {
+              const deltaX = nextX - el.x;
+              const deltaY = nextY - el.y;
+              return {
+                ...el,
+                x: nextX,
+                y: nextY,
+                vx: Math.round((el.vx + deltaX) * 10) / 10,
+                vy: Math.round((el.vy + deltaY) * 10) / 10,
+                binding: undefined,
+              };
+            }
+            return { ...el, x: nextX, y: nextY };
+          }),
         }),
         true,
       );
@@ -1366,7 +1608,7 @@ export function WhiteboardCanvas({
         }
 
         if (cur.kind === 'element') {
-          applyElementDomTransform(cur.id, cur.dx, cur.dy, cur.origRot);
+          applyElementDomTransform(cur.id, cur.dx, cur.dy, cur.origRot, cur.attachedAngleIds);
         } else {
           applyStrokeToolbarTransform(cur.dx, cur.dy);
           redrawCanvas();
@@ -1399,10 +1641,19 @@ export function WhiteboardCanvas({
 
   // Synchronously clear GPU drag transform after React commits the new element x/y
   useLayoutEffect(() => {
-    const activeDragId = dragElRef.current?.mode === 'move' ? dragElRef.current.id : null;
-    const activeThrowId = throwAnimRef.current?.kind === 'element' ? throwAnimRef.current.id : null;
+    const activeDrag = dragElRef.current?.mode === 'move' ? dragElRef.current : null;
+    const activeThrow = throwAnimRef.current?.kind === 'element' ? throwAnimRef.current : null;
+    const activeIds = new Set<string>();
+    if (activeDrag) {
+      activeIds.add(activeDrag.id);
+      activeDrag.attachedAngleIds?.forEach((angId) => activeIds.add(angId));
+    }
+    if (activeThrow) {
+      activeIds.add(activeThrow.id);
+      activeThrow.attachedAngleIds?.forEach((angId) => activeIds.add(angId));
+    }
     elementDomRefs.current.forEach((dom, id) => {
-      if (id === activeDragId || id === activeThrowId) return;
+      if (activeIds.has(id)) return;
       const el = slide.elements.find((item) => item.id === id);
       if (!el) return;
       const isLine = el.kind === 'shape' && isLineShapeKind(el.shapeKind);
@@ -1410,7 +1661,7 @@ export function WhiteboardCanvas({
       dom.style.willChange = '';
     });
     elementOverlayDomRefs.current.forEach((dom, id) => {
-      if (id === activeDragId || id === activeThrowId) return;
+      if (activeIds.has(id)) return;
       const el = slide.elements.find((item) => item.id === id);
       if (!el) return;
       const isLine = el.kind === 'shape' && isLineShapeKind(el.shapeKind);
@@ -1623,6 +1874,15 @@ export function WhiteboardCanvas({
       }
       const wPt = screenToWorld(e.clientX, e.clientY, false);
       const bounds = getElementBoundsDeltaLimits(el, pageHeight);
+      const attachedAngleIds = latestSlideRef.current.elements
+        .filter(
+          (item): item is AngleLabelElement =>
+            item.kind === 'angle-label' &&
+            Boolean(item.binding) &&
+            item.binding!.ray1.sourceId === el.id &&
+            item.binding!.ray2.sourceId === el.id,
+        )
+        .map((item) => item.id);
       dragElRef.current = {
         id: el.id,
         mode: 'move',
@@ -1643,6 +1903,7 @@ export function WhiteboardCanvas({
         captured: false,
         startClientX: e.clientX,
         startClientY: e.clientY,
+        attachedAngleIds: attachedAngleIds.length > 0 ? attachedAngleIds : undefined,
       };
     },
     [commitActiveThrow, pageHeight, screenToWorld],
@@ -1742,6 +2003,111 @@ export function WhiteboardCanvas({
         }
         return;
       }
+    }
+
+    if (effectiveTool === 'angle-label') {
+      commitActiveThrow();
+      exitActiveTextEdit();
+      onSelectStrokes?.([]);
+
+      const findMatchingAngleLabel = (cand: AngleSectorCandidate | null): AngleLabelElement | null => {
+        const angleEls = latestSlideRef.current.elements.filter(
+          (item): item is AngleLabelElement => item.kind === 'angle-label',
+        );
+        for (let i = angleEls.length - 1; i >= 0; i--) {
+          const item = angleEls[i];
+          if (isPointOnElement(item, worldPt, viewport.scale)) {
+            return item;
+          }
+          if (
+            cand &&
+            Math.hypot(item.vx - cand.vx, item.vy - cand.vy) <= 14 &&
+            Math.abs(item.measureDeg - cand.measureDeg) <= 2.5
+          ) {
+            const diffStart = Math.abs(
+              ((((item.startAngleRad - cand.startAngleRad) % (Math.PI * 2)) + Math.PI * 3) %
+                (Math.PI * 2)) -
+                Math.PI,
+            );
+            if (diffStart < 0.14) return item;
+          }
+        }
+        return null;
+      };
+
+      const cand = findAngleSectorAtPoint(worldPt, slideSegments);
+      const existing = findMatchingAngleLabel(cand);
+      if (existing) {
+        onChangeSlide(
+          (prev) => ({
+            ...prev,
+            elements: prev.elements.filter((item) => item.id !== existing.id),
+          }),
+          true,
+        );
+        if (selectedElementId === existing.id) {
+          onSelectElement(null);
+        }
+        hoverAngleSectorRef.current = null;
+        redrawCanvas();
+        return;
+      }
+
+      if (cand) {
+        const cfg = angleLabelDefaults ?? DEFAULT_ANGLE_LABEL_SETTINGS;
+        const arcRadius = Math.max(14, Math.min(48, cfg.arcRadius || cand.arcRadius));
+        const bounds = computeAngleLabelBounds(
+          cand.vx,
+          cand.vy,
+          cand.startAngleRad,
+          cand.sweepRad,
+          cand.measureDeg,
+          arcRadius,
+          cfg.arcStyle,
+          cfg.fontSize,
+        );
+        const newId = createId('ang');
+        const newEl: AngleLabelElement = {
+          id: newId,
+          kind: 'angle-label',
+          x: bounds.x,
+          y: bounds.y,
+          w: bounds.w,
+          h: bounds.h,
+          vx: cand.vx,
+          vy: cand.vy,
+          startAngleRad: cand.startAngleRad,
+          sweepRad: cand.sweepRad,
+          measureDeg: cand.measureDeg,
+          displayMode: cfg.displayMode,
+          variableText: cfg.variableText,
+          showDegreeSymbol: cfg.showDegreeSymbol,
+          precision: cfg.precision,
+          showArc: cfg.showArc,
+          arcRadius,
+          arcStyle: cfg.arcStyle,
+          color: cfg.color,
+          fontSize: cfg.fontSize,
+          showHalo: cfg.showHalo,
+          binding: cand.binding,
+        };
+        onChangeSlide(
+          (prev) => ({
+            ...prev,
+            elements: [...prev.elements, newEl],
+          }),
+          true,
+        );
+        onSelectElement(newId);
+        hoverAngleSectorRef.current = null;
+        redrawCanvas();
+        return;
+      }
+
+      if (selectedElementId || selectedStrokeIds.length > 0) {
+        onSelectElement(null);
+      }
+      return;
     }
 
     if (effectiveTool !== 'select') {
@@ -1984,7 +2350,13 @@ export function WhiteboardCanvas({
             dragRafRef.current = null;
             const cur = dragElRef.current;
             if (cur && cur.mode === 'move') {
-              applyElementDomTransform(cur.id, cur.currentDx, cur.currentDy, cur.origRot);
+              applyElementDomTransform(
+                cur.id,
+                cur.currentDx,
+                cur.currentDy,
+                cur.origRot,
+                cur.attachedAngleIds,
+              );
             }
           });
         }
@@ -2047,10 +2419,52 @@ export function WhiteboardCanvas({
               fontSize: nextFont,
             };
           }
+          if (d.mode === 'shape-vertex' && d.origShapeSnapshot && d.shapeHandle) {
+            const clampedX = Math.max(0, Math.min(PAGE_WIDTH, wPt.x));
+            const clampedY = Math.max(0, Math.min(pageHeight, wPt.y));
+            const patch = applyShapeControlHandleDrag(
+              d.origShapeSnapshot,
+              d.shapeHandle,
+              clampedX,
+              clampedY,
+            );
+            return { ...el, ...patch } as BoardElement;
+          }
+          if (d.mode === 'angle-label-offset' && el.kind === 'angle-label') {
+            const nextOffX = Math.round((d.origOffsetX ?? 0) + dx);
+            const nextOffY = Math.round((d.origOffsetY ?? 0) + dy);
+            const bounds = computeAngleLabelBounds(
+              el.vx,
+              el.vy,
+              el.startAngleRad,
+              el.sweepRad,
+              el.measureDeg,
+              el.arcRadius,
+              el.arcStyle,
+              el.fontSize,
+              nextOffX,
+              nextOffY,
+            );
+            return {
+              ...el,
+              ...bounds,
+              labelOffsetX: nextOffX,
+              labelOffsetY: nextOffY,
+            };
+          }
+          const nextW = Math.max(40, Math.min(PAGE_WIDTH - el.x, d.origW + dx));
+          const nextH = Math.max(32, Math.min(pageHeight - el.y, d.origH + dy));
+          if (el.kind === 'shape' && el.shapeKind === 'angle-acute' && el.anglePoints) {
+            const p0 = { x: el.anglePoints[0].x * nextW, y: el.anglePoints[0].y * nextH };
+            const pv = { x: el.anglePoints[1].x * nextW, y: el.anglePoints[1].y * nextH };
+            const p2 = { x: el.anglePoints[2].x * nextW, y: el.anglePoints[2].y * nextH };
+            const computed = computeAngleFromThreePoints(p0, pv, p2);
+            return { ...el, w: nextW, h: nextH, angleMeasure: computed.deg };
+          }
           return {
             ...el,
-            w: Math.max(40, Math.min(PAGE_WIDTH - el.x, d.origW + dx)),
-            h: Math.max(32, Math.min(pageHeight - el.y, d.origH + dy)),
+            w: nextW,
+            h: nextH,
           };
         }),
       });
@@ -2148,7 +2562,39 @@ export function WhiteboardCanvas({
 
     const active = activeStrokesRef.current.get(e.pointerId);
     if (!active) {
-      if (toolMode === 'eraser') redrawCanvas();
+      if (toolMode === 'angle-label' && !readOnly) {
+        const cand = findAngleSectorAtPoint(worldPt, slideSegments);
+        let existingId: string | null = null;
+        const angleEls = latestSlideRef.current.elements.filter(
+          (item): item is AngleLabelElement => item.kind === 'angle-label',
+        );
+        for (let i = angleEls.length - 1; i >= 0; i--) {
+          const item = angleEls[i];
+          if (isPointOnElement(item, worldPt, viewport.scale)) {
+            existingId = item.id;
+            break;
+          }
+          if (
+            cand &&
+            Math.hypot(item.vx - cand.vx, item.vy - cand.vy) <= 14 &&
+            Math.abs(item.measureDeg - cand.measureDeg) <= 2.5
+          ) {
+            const diffStart = Math.abs(
+              ((((item.startAngleRad - cand.startAngleRad) % (Math.PI * 2)) + Math.PI * 3) %
+                (Math.PI * 2)) -
+                Math.PI,
+            );
+            if (diffStart < 0.14) {
+              existingId = item.id;
+              break;
+            }
+          }
+        }
+        hoverAngleSectorRef.current = cand || existingId ? { candidate: cand, existingId } : null;
+        scheduleInkRedraw();
+      } else if (toolMode === 'eraser') {
+        redrawCanvas();
+      }
       return;
     }
 
@@ -2227,7 +2673,7 @@ export function WhiteboardCanvas({
       if (d.mode === 'move') {
         const tapEl = latestSlideRef.current.elements.find((item) => item.id === d.id);
         if (!d.moved && e.type !== 'pointercancel') {
-          applyElementDomTransform(d.id, 0, 0, d.origRot);
+          applyElementDomTransform(d.id, 0, 0, d.origRot, d.attachedAngleIds);
           const now = performance.now();
           const prevTap = lastElementTapRef.current;
           if (
@@ -2254,14 +2700,14 @@ export function WhiteboardCanvas({
             e.type !== 'pointercancel' &&
             onWebframeDropToMarginRef.current?.(tapEl.id, tapEl.url, tapEl.title, e.clientX)
           ) {
-            applyElementDomTransform(d.id, 0, 0, d.origRot);
+            applyElementDomTransform(d.id, 0, 0, d.origRot, d.attachedAngleIds);
           } else {
             const finalDx = clampDelta(d.currentDx, d.minDx, d.maxDx);
             const finalDy = clampDelta(d.currentDy, d.minDy, d.maxDy);
             const now = performance.now();
             const { vx, vy } = e.type === 'pointercancel' ? { vx: 0, vy: 0 } : computeThrowVelocity(d.velSamples, now);
             if (Math.hypot(vx, vy) >= THROW_MIN_SPEED) {
-              applyElementDomTransform(d.id, finalDx, finalDy, d.origRot);
+              applyElementDomTransform(d.id, finalDx, finalDy, d.origRot, d.attachedAngleIds);
               startThrowLoop({
                 kind: 'element',
                 slideId: slide.id,
@@ -2278,9 +2724,10 @@ export function WhiteboardCanvas({
                 vx,
                 vy,
                 lastTime: now,
+                attachedAngleIds: d.attachedAngleIds,
               });
             } else if (d.moved || Math.abs(finalDx) > 0.5 || Math.abs(finalDy) > 0.5) {
-              applyElementDomTransform(d.id, finalDx, finalDy, d.origRot);
+              applyElementDomTransform(d.id, finalDx, finalDy, d.origRot, d.attachedAngleIds);
               commitElementMove(d.id, d.origX, d.origY, finalDx, finalDy);
             }
           }
@@ -2815,6 +3262,7 @@ export function WhiteboardCanvas({
               }`}
             >
               {el.kind === 'shape' && <ShapeSvg shape={el} isDarkBoard={isDarkBoard} />}
+              {el.kind === 'angle-label' && <AngleLabelSvg el={el} isDarkBoard={isDarkBoard} />}
 
               {el.kind === 'text' && (
                 <div
@@ -3356,8 +3804,97 @@ export function WhiteboardCanvas({
                       </>
                     )}
 
+                    {/* Independent Vertex / Control-Point Handles for Shapes */}
+                    {!el.locked && el.kind === 'shape' && !isLine && (() => {
+                      const controlHandles = getShapeControlHandles(el);
+                      if (controlHandles.length === 0) return null;
+                      const boxCx = boxLeft + boxW / 2;
+                      const boxCy = boxTop + boxH / 2;
+                      return controlHandles.map((ch) => {
+                        const unrot = rotatePointAround(
+                          ch.x,
+                          ch.y,
+                          boxCx,
+                          boxCy,
+                          el.rotation ? -el.rotation : 0,
+                        );
+                        const relX = unrot.x - boxLeft;
+                        const relY = unrot.y - boxTop;
+                        return (
+                          <button
+                            key={ch.id}
+                            type="button"
+                            aria-label={ch.label || `Drag vertex ${ch.index + 1}`}
+                            style={{
+                              left: relX,
+                              top: relY,
+                              transform: 'translate(-50%, -50%)',
+                            }}
+                            onPointerDown={(e) => {
+                              e.stopPropagation();
+                              hasPushedDragUndoRef.current = false;
+                              (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                              const wPt = screenToWorld(e.clientX, e.clientY, false);
+                              dragElRef.current = {
+                                id: el.id,
+                                mode: 'shape-vertex',
+                                startWorldX: wPt.x,
+                                startWorldY: wPt.y,
+                                origX: el.x,
+                                origY: el.y,
+                                origW: el.w,
+                                origH: el.h,
+                                origRot: el.rotation || 0,
+                                shapeHandle: ch,
+                                origShapeSnapshot: JSON.parse(JSON.stringify(el)) as ShapeElement,
+                              };
+                            }}
+                            title={ch.label ? `Drag ${ch.label.toLowerCase()}` : 'Drag vertex independently'}
+                            className="pointer-events-auto absolute w-4.5 h-4.5 rounded-full bg-amber-400 border-2 border-slate-900 shadow-md cursor-grab active:cursor-grabbing hover:scale-125 transition-transform z-30 touch-none"
+                          />
+                        );
+                      });
+                    })()}
+
+                    {/* Angle Label Badge Offset Nudge Handle */}
+                    {!el.locked && el.kind === 'angle-label' && (() => {
+                      const vis = computeAngleLabelVisual(el);
+                      return (
+                        <button
+                          type="button"
+                          aria-label="Reposition angle label text"
+                          style={{
+                            left: vis.labelX - boxLeft,
+                            top: vis.labelY - boxTop,
+                            transform: 'translate(-50%, -50%)',
+                          }}
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            hasPushedDragUndoRef.current = false;
+                            (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                            const wPt = screenToWorld(e.clientX, e.clientY, false);
+                            dragElRef.current = {
+                              id: el.id,
+                              mode: 'angle-label-offset',
+                              startWorldX: wPt.x,
+                              startWorldY: wPt.y,
+                              origX: el.x,
+                              origY: el.y,
+                              origW: el.w,
+                              origH: el.h,
+                              origRot: 0,
+                              origOffsetX: el.labelOffsetX ?? 0,
+                              origOffsetY: el.labelOffsetY ?? 0,
+                            };
+                          }}
+                          title="Drag to nudge label position"
+                          className="pointer-events-auto absolute w-7 h-7 rounded-full border-2 border-dashed border-blue-500 bg-blue-500/10 hover:bg-blue-500/20 cursor-move z-30 touch-none"
+                        />
+                      );
+                    })()}
+
                     {/* 2D Shape Rotation Handle + Text Width/Height Handles + Corner Handle */}
-                    {!el.locked && !isLine && editingTextId !== el.id && (
+                    {!el.locked && !isLine && el.kind !== 'angle-label' && editingTextId !== el.id && (
                       <>
                         {el.kind === 'shape' && (
                           <div className="pointer-events-auto absolute -top-11 left-1/2 -translate-x-1/2 flex flex-col items-center z-30">
@@ -4052,21 +4589,13 @@ function ShapeSvg({
           strokeLinejoin="round"
         />
       )}
-      {shape.shapeKind === 'triangle' && (
-        <polygon
-          points={`${w / 2},0 0,${h} ${w},${h}`}
-          fill={fillCol}
-          fillOpacity={fillOp}
-          stroke={strokeCol}
-          strokeWidth={shape.strokeWidth}
-          strokeDasharray={dash}
-          strokeLinejoin="round"
-        />
-      )}
-      {shape.shapeKind === 'right-triangle' && (
-        <g>
+      {shape.shapeKind === 'triangle' && (() => {
+        const pts = shape.vertices && shape.vertices.length >= 3
+          ? shape.vertices.map((p) => `${p.x * w},${p.y * h}`).join(' ')
+          : `${w / 2},0 0,${h} ${w},${h}`;
+        return (
           <polygon
-            points={`0,0 0,${h} ${w},${h}`}
+            points={pts}
             fill={fillCol}
             fillOpacity={fillOp}
             stroke={strokeCol}
@@ -4074,104 +4603,162 @@ function ShapeSvg({
             strokeDasharray={dash}
             strokeLinejoin="round"
           />
-          {(() => {
-            const m = Math.min(14, w * 0.25, h * 0.25);
-            return (
+        );
+      })()}
+      {shape.shapeKind === 'right-triangle' && (() => {
+        const verts = getShapeVerticesLocal('right-triangle', w, h, shape.vertices) || [
+          { x: 0, y: 0 },
+          { x: 0, y: h },
+          { x: w, y: h },
+        ];
+        const ptsStr = verts.map((p) => `${p.x},${p.y}`).join(' ');
+        const u1x = verts[0].x - verts[1].x;
+        const u1y = verts[0].y - verts[1].y;
+        const u2x = verts[2].x - verts[1].x;
+        const u2y = verts[2].y - verts[1].y;
+        const l1 = Math.hypot(u1x, u1y);
+        const l2 = Math.hypot(u2x, u2y);
+        const isRight =
+          l1 > 6 && l2 > 6 && Math.abs((u1x * u2x + u1y * u2y) / (l1 * l2)) < 0.025;
+        const m = isRight ? Math.min(14, l1 * 0.25, l2 * 0.25) : 0;
+        const n1x = l1 > 0 ? (u1x / l1) * m : 0;
+        const n1y = l1 > 0 ? (u1y / l1) * m : 0;
+        const n2x = l2 > 0 ? (u2x / l2) * m : 0;
+        const n2y = l2 > 0 ? (u2y / l2) * m : 0;
+        return (
+          <g>
+            <polygon
+              points={ptsStr}
+              fill={fillCol}
+              fillOpacity={fillOp}
+              stroke={strokeCol}
+              strokeWidth={shape.strokeWidth}
+              strokeDasharray={dash}
+              strokeLinejoin="round"
+            />
+            {isRight && (
               <polyline
-                points={`0,${h - m} ${m},${h - m} ${m},${h}`}
+                points={`${verts[1].x + n1x},${verts[1].y + n1y} ${verts[1].x + n1x + n2x},${verts[1].y + n1y + n2y} ${verts[1].x + n2x},${verts[1].y + n2y}`}
                 fill="none"
                 stroke={strokeCol}
                 strokeWidth={Math.max(1.5, shape.strokeWidth * 0.7)}
               />
-            );
-          })()}
-        </g>
-      )}
-      {shape.shapeKind === 'diamond' && (
-        <polygon
-          points={`${w / 2},0 ${w},${h / 2} ${w / 2},${h} 0,${h / 2}`}
-          fill={fillCol}
-          fillOpacity={fillOp}
-          stroke={strokeCol}
-          strokeWidth={shape.strokeWidth}
-          strokeDasharray={dash}
-          strokeLinejoin="round"
-        />
-      )}
-      {shape.shapeKind === 'parallelogram' && (
-        <polygon
-          points={`${w * 0.22},0 ${w},0 ${w * 0.78},${h} 0,${h}`}
-          fill={fillCol}
-          fillOpacity={fillOp}
-          stroke={strokeCol}
-          strokeWidth={shape.strokeWidth}
-          strokeDasharray={dash}
-          strokeLinejoin="round"
-        />
-      )}
-      {shape.shapeKind === 'trapezoid' && (
-        <polygon
-          points={`${w * 0.2},0 ${w * 0.8},0 ${w},${h} 0,${h}`}
-          fill={fillCol}
-          fillOpacity={fillOp}
-          stroke={strokeCol}
-          strokeWidth={shape.strokeWidth}
-          strokeDasharray={dash}
-          strokeLinejoin="round"
-        />
-      )}
-      {shape.shapeKind === 'pentagon' && (
-        <polygon
-          points={getRegularPolygonVertices(5, w, h)
-            .map((p) => `${p.x},${p.y}`)
-            .join(' ')}
-          fill={fillCol}
-          fillOpacity={fillOp}
-          stroke={strokeCol}
-          strokeWidth={shape.strokeWidth}
-          strokeDasharray={dash}
-          strokeLinejoin="round"
-        />
-      )}
-      {shape.shapeKind === 'hexagon' && (
-        <polygon
-          points={getRegularPolygonVertices(6, w, h)
-            .map((p) => `${p.x},${p.y}`)
-            .join(' ')}
-          fill={fillCol}
-          fillOpacity={fillOp}
-          stroke={strokeCol}
-          strokeWidth={shape.strokeWidth}
-          strokeDasharray={dash}
-          strokeLinejoin="round"
-        />
-      )}
-      {shape.shapeKind === 'octagon' && (
-        <polygon
-          points={getRegularPolygonVertices(8, w, h, Math.PI / 8)
-            .map((p) => `${p.x},${p.y}`)
-            .join(' ')}
-          fill={fillCol}
-          fillOpacity={fillOp}
-          stroke={strokeCol}
-          strokeWidth={shape.strokeWidth}
-          strokeDasharray={dash}
-          strokeLinejoin="round"
-        />
-      )}
-      {shape.shapeKind === 'star' && (
-        <polygon
-          points={getStarVertices(5, w, h, 0.42)
-            .map((p) => `${p.x},${p.y}`)
-            .join(' ')}
-          fill={fillCol}
-          fillOpacity={fillOp}
-          stroke={strokeCol}
-          strokeWidth={shape.strokeWidth}
-          strokeDasharray={dash}
-          strokeLinejoin="round"
-        />
-      )}
+            )}
+          </g>
+        );
+      })()}
+      {shape.shapeKind === 'diamond' && (() => {
+        const pts = shape.vertices && shape.vertices.length >= 4
+          ? shape.vertices.map((p) => `${p.x * w},${p.y * h}`).join(' ')
+          : `${w / 2},0 ${w},${h / 2} ${w / 2},${h} 0,${h / 2}`;
+        return (
+          <polygon
+            points={pts}
+            fill={fillCol}
+            fillOpacity={fillOp}
+            stroke={strokeCol}
+            strokeWidth={shape.strokeWidth}
+            strokeDasharray={dash}
+            strokeLinejoin="round"
+          />
+        );
+      })()}
+      {shape.shapeKind === 'parallelogram' && (() => {
+        const pts = shape.vertices && shape.vertices.length >= 4
+          ? shape.vertices.map((p) => `${p.x * w},${p.y * h}`).join(' ')
+          : `${w * 0.22},0 ${w},0 ${w * 0.78},${h} 0,${h}`;
+        return (
+          <polygon
+            points={pts}
+            fill={fillCol}
+            fillOpacity={fillOp}
+            stroke={strokeCol}
+            strokeWidth={shape.strokeWidth}
+            strokeDasharray={dash}
+            strokeLinejoin="round"
+          />
+        );
+      })()}
+      {shape.shapeKind === 'trapezoid' && (() => {
+        const pts = shape.vertices && shape.vertices.length >= 4
+          ? shape.vertices.map((p) => `${p.x * w},${p.y * h}`).join(' ')
+          : `${w * 0.2},0 ${w * 0.8},0 ${w},${h} 0,${h}`;
+        return (
+          <polygon
+            points={pts}
+            fill={fillCol}
+            fillOpacity={fillOp}
+            stroke={strokeCol}
+            strokeWidth={shape.strokeWidth}
+            strokeDasharray={dash}
+            strokeLinejoin="round"
+          />
+        );
+      })()}
+      {shape.shapeKind === 'pentagon' && (() => {
+        const pts = shape.vertices && shape.vertices.length >= 5
+          ? shape.vertices.map((p) => `${p.x * w},${p.y * h}`).join(' ')
+          : getRegularPolygonVertices(5, w, h).map((p) => `${p.x},${p.y}`).join(' ');
+        return (
+          <polygon
+            points={pts}
+            fill={fillCol}
+            fillOpacity={fillOp}
+            stroke={strokeCol}
+            strokeWidth={shape.strokeWidth}
+            strokeDasharray={dash}
+            strokeLinejoin="round"
+          />
+        );
+      })()}
+      {shape.shapeKind === 'hexagon' && (() => {
+        const pts = shape.vertices && shape.vertices.length >= 6
+          ? shape.vertices.map((p) => `${p.x * w},${p.y * h}`).join(' ')
+          : getRegularPolygonVertices(6, w, h).map((p) => `${p.x},${p.y}`).join(' ');
+        return (
+          <polygon
+            points={pts}
+            fill={fillCol}
+            fillOpacity={fillOp}
+            stroke={strokeCol}
+            strokeWidth={shape.strokeWidth}
+            strokeDasharray={dash}
+            strokeLinejoin="round"
+          />
+        );
+      })()}
+      {shape.shapeKind === 'octagon' && (() => {
+        const pts = shape.vertices && shape.vertices.length >= 8
+          ? shape.vertices.map((p) => `${p.x * w},${p.y * h}`).join(' ')
+          : getRegularPolygonVertices(8, w, h, Math.PI / 8).map((p) => `${p.x},${p.y}`).join(' ');
+        return (
+          <polygon
+            points={pts}
+            fill={fillCol}
+            fillOpacity={fillOp}
+            stroke={strokeCol}
+            strokeWidth={shape.strokeWidth}
+            strokeDasharray={dash}
+            strokeLinejoin="round"
+          />
+        );
+      })()}
+      {shape.shapeKind === 'star' && (() => {
+        const pts = shape.vertices && shape.vertices.length >= 10
+          ? shape.vertices.map((p) => `${p.x * w},${p.y * h}`).join(' ')
+          : getStarVertices(5, w, h, 0.42).map((p) => `${p.x},${p.y}`).join(' ');
+        return (
+          <polygon
+            points={pts}
+            fill={fillCol}
+            fillOpacity={fillOp}
+            stroke={strokeCol}
+            strokeWidth={shape.strokeWidth}
+            strokeDasharray={dash}
+            strokeLinejoin="round"
+          />
+        );
+      })()}
       {shape.shapeKind === 'cross-plus' && (() => {
         const a = w / 3;
         const b = h / 3;
@@ -4189,17 +4776,22 @@ function ShapeSvg({
         );
       })()}
       {shape.shapeKind === 'speech-bubble' && (() => {
+        const tipX = shape.tailTip ? shape.tailTip.x * w : w * 0.18;
+        const tipY = shape.tailTip ? shape.tailTip.y * h : h;
         const bodyH = h * 0.78;
         const r = Math.min(14, Math.min(w, bodyH) * 0.25);
+        const attachCenter = Math.max(r + 14, Math.min(w - r - 14, tipX + w * 0.08));
+        const tailRight = Math.min(w - r - 2, attachCenter + Math.max(10, w * 0.09));
+        const tailLeft = Math.max(r + 2, attachCenter - Math.max(10, w * 0.07));
         const d = [
           `M ${r},0`,
           `L ${w - r},0`,
           `Q ${w},0 ${w},${r}`,
           `L ${w},${bodyH - r}`,
           `Q ${w},${bodyH} ${w - r},${bodyH}`,
-          `L ${w * 0.36},${bodyH}`,
-          `L ${w * 0.18},${h}`,
-          `L ${w * 0.22},${bodyH}`,
+          `L ${tailRight},${bodyH}`,
+          `L ${tipX},${tipY}`,
+          `L ${tailLeft},${bodyH}`,
           `L ${r},${bodyH}`,
           `Q 0,${bodyH} 0,${bodyH - r}`,
           `L 0,${r}`,
@@ -4302,6 +4894,48 @@ function ShapeSvg({
         );
       })()}
       {shape.shapeKind === 'perpendicular' && (() => {
+        const verts = shape.vertices && shape.vertices.length >= 4
+          ? shape.vertices.map((p) => ({ x: p.x * w, y: p.y * h }))
+          : null;
+        if (verts) {
+          const [p0, p1, p2, p3] = verts;
+          const bdx = p2.x - p1.x;
+          const bdy = p2.y - p1.y;
+          const sdx = p3.x - p1.x;
+          const sdy = p3.y - p1.y;
+          const bl = Math.hypot(bdx, bdy);
+          const sl = Math.hypot(sdx, sdy);
+          const isPerp =
+            bl > 6 && sl > 6 && Math.abs((bdx * sdx + bdy * sdy) / (bl * sl)) < 0.05;
+          const sq = isPerp ? Math.min(14, bl * 0.35, sl * 0.35) : 0;
+          const u1x = bl > 0 ? (bdx / bl) * sq : 0;
+          const u1y = bl > 0 ? (bdy / bl) * sq : 0;
+          const u2x = sl > 0 ? (sdx / sl) * sq : 0;
+          const u2y = sl > 0 ? (sdy / sl) * sq : 0;
+          return (
+            <g fill="none" stroke={strokeCol} strokeLinecap="round" strokeLinejoin="round">
+              <polyline
+                points={`${p0.x},${p0.y} ${p1.x},${p1.y} ${p2.x},${p2.y}`}
+                strokeWidth={shape.strokeWidth}
+                strokeDasharray={dash}
+              />
+              <line
+                x1={p1.x}
+                y1={p1.y}
+                x2={p3.x}
+                y2={p3.y}
+                strokeWidth={shape.strokeWidth}
+                strokeDasharray={dash}
+              />
+              {isPerp && (
+                <polyline
+                  points={`${p1.x + u2x},${p1.y + u2y} ${p1.x + u1x + u2x},${p1.y + u1y + u2y} ${p1.x + u1x},${p1.y + u1y}`}
+                  strokeWidth={Math.max(1.5, shape.strokeWidth * 0.7)}
+                />
+              )}
+            </g>
+          );
+        }
         const baseY = h - 4;
         const cx = w / 2;
         const sq = Math.min(14, w * 0.2, h * 0.25);
@@ -4394,9 +5028,50 @@ function ShapeSvg({
         );
       })()}
       {shape.shapeKind === 'angle-acute' && (() => {
-        const g = computeAngleGeometry(w, h, shape.angleMeasure ?? 45);
         const showLabel = shape.showAngleMeasure ?? true;
         const labelColor = isDarkBoard ? '#E2E8F0' : '#1E293B';
+        if (shape.anglePoints) {
+          const g = computeAngleFromThreePoints(
+            { x: shape.anglePoints[0].x * w, y: shape.anglePoints[0].y * h },
+            { x: shape.anglePoints[1].x * w, y: shape.anglePoints[1].y * h },
+            { x: shape.anglePoints[2].x * w, y: shape.anglePoints[2].y * h },
+          );
+          return (
+            <g fill="none" stroke={strokeCol} strokeWidth={shape.strokeWidth} strokeLinecap="round">
+              <polyline
+                points={`${g.p2x},${g.p2y} ${g.vx},${g.vy} ${g.p1x},${g.p1y}`}
+                strokeDasharray={dash}
+                strokeLinejoin="round"
+              />
+              {g.isRightAngle ? (
+                <polyline
+                  points={`${g.sqP1.x},${g.sqP1.y} ${g.sqCorner.x},${g.sqCorner.y} ${g.sqP2.x},${g.sqP2.y}`}
+                  strokeWidth={Math.max(1.5, shape.strokeWidth * 0.75)}
+                />
+              ) : (
+                <path
+                  d={`M ${g.arcStartX},${g.arcStartY} A ${g.arcR} ${g.arcR} 0 ${g.largeArc ? 1 : 0} 1 ${g.arcEndX},${g.arcEndY}`}
+                />
+              )}
+              {showLabel && w >= 32 && h >= 32 && (
+                <text
+                  x={g.labelX}
+                  y={g.labelY}
+                  textAnchor="middle"
+                  dominantBaseline="central"
+                  fontSize={12}
+                  fontWeight={600}
+                  fill={labelColor}
+                  stroke="none"
+                  className="font-mono-math select-none"
+                >
+                  {g.labelText}
+                </text>
+              )}
+            </g>
+          );
+        }
+        const g = computeAngleGeometry(w, h, shape.angleMeasure ?? 45);
         const sq = Math.min(16, g.arcR);
         return (
           <g fill="none" stroke={strokeCol} strokeWidth={shape.strokeWidth} strokeLinecap="round">
@@ -4464,35 +5139,67 @@ function ShapeSvg({
           </g>
         );
       })()}
-      {shape.shapeKind === 'parabola' && (
-        <g fill="none" stroke={strokeCol} strokeLinecap="round">
-          <line
-            x1={w / 2}
-            y1={0}
-            x2={w / 2}
-            y2={h}
-            strokeWidth={Math.max(1.2, shape.strokeWidth * 0.6)}
-            strokeDasharray="4 4"
-            opacity={0.55}
-          />
-          <path
-            d={`M 4,4 Q ${w / 2},${h * 1.92} ${w - 4},4`}
+      {shape.shapeKind === 'parabola' && (() => {
+        if (shape.vertices && shape.vertices.length >= 3) {
+          const p0 = { x: shape.vertices[0].x * w, y: shape.vertices[0].y * h };
+          const v = { x: shape.vertices[1].x * w, y: shape.vertices[1].y * h };
+          const p2 = { x: shape.vertices[2].x * w, y: shape.vertices[2].y * h };
+          const ctrlX = 2 * v.x - 0.5 * (p0.x + p2.x);
+          const ctrlY = 2 * v.y - 0.5 * (p0.y + p2.y);
+          return (
+            <g fill="none" stroke={strokeCol} strokeLinecap="round">
+              <line
+                x1={v.x}
+                y1={0}
+                x2={v.x}
+                y2={h}
+                strokeWidth={Math.max(1.2, shape.strokeWidth * 0.6)}
+                strokeDasharray="4 4"
+                opacity={0.55}
+              />
+              <path
+                d={`M ${p0.x},${p0.y} Q ${ctrlX},${ctrlY} ${p2.x},${p2.y}`}
+                strokeWidth={shape.strokeWidth}
+                strokeDasharray={dash}
+              />
+            </g>
+          );
+        }
+        return (
+          <g fill="none" stroke={strokeCol} strokeLinecap="round">
+            <line
+              x1={w / 2}
+              y1={0}
+              x2={w / 2}
+              y2={h}
+              strokeWidth={Math.max(1.2, shape.strokeWidth * 0.6)}
+              strokeDasharray="4 4"
+              opacity={0.55}
+            />
+            <path
+              d={`M 4,4 Q ${w / 2},${h * 1.92} ${w - 4},4`}
+              strokeWidth={shape.strokeWidth}
+              strokeDasharray={dash}
+            />
+          </g>
+        );
+      })()}
+      {shape.shapeKind === 'abs-v' && (() => {
+        const pts = shape.vertices && shape.vertices.length >= 3
+          ? shape.vertices.map((p) => `${p.x * w},${p.y * h}`).join(' ')
+          : `4,4 ${w / 2},${h - 4} ${w - 4},4`;
+        return (
+          <polyline
+            points={pts}
+            fill="none"
+            stroke={strokeCol}
             strokeWidth={shape.strokeWidth}
             strokeDasharray={dash}
+            strokeLinecap="round"
+            strokeLinejoin="round"
           />
-        </g>
-      )}
-      {shape.shapeKind === 'abs-v' && (
-        <polyline
-          points={`4,4 ${w / 2},${h - 4} ${w - 4},4`}
-          fill="none"
-          stroke={strokeCol}
-          strokeWidth={shape.strokeWidth}
-          strokeDasharray={dash}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      )}
+        );
+      })()}
       {shape.shapeKind === 'sine-wave' && (() => {
         const cy = h / 2;
         const amp = h * 0.42;
@@ -5021,6 +5728,75 @@ function ShapeSvg({
           </g>
         );
       })()}
+    </svg>
+  );
+}
+
+function AngleLabelSvg({
+  el,
+  isDarkBoard = false,
+}: {
+  el: AngleLabelElement;
+  isDarkBoard?: boolean;
+}) {
+  const drawColor = adaptColorForBoard(el.color || '#155DFC', isDarkBoard);
+  const visual = computeAngleLabelVisual(el);
+  const w = Math.max(24, Math.abs(el.w));
+  const h = Math.max(24, Math.abs(el.h));
+  const lvx = el.vx - el.x;
+  const lvy = el.vy - el.y;
+  const llx = visual.labelX - el.x;
+  const lly = visual.labelY - el.y;
+  const estCharW = el.fontSize * 0.64;
+  const bw = Math.max(22, visual.labelText.length * estCharW + 12);
+  const bh = el.fontSize * 1.25 + 6;
+
+  return (
+    <svg width={w} height={h} style={{ overflow: 'visible' }}>
+      {el.showArc &&
+        (visual.isRightAngle ? (
+          <polyline
+            points={`${visual.sqP1.x - el.x},${visual.sqP1.y - el.y} ${visual.sqCorner.x - el.x},${visual.sqCorner.y - el.y} ${visual.sqP2.x - el.x},${visual.sqP2.y - el.y}`}
+            fill="none"
+            stroke={drawColor}
+            strokeWidth={2.2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        ) : (
+          visual.arcRadii.map((r, idx) => (
+            <path
+              key={idx}
+              d={buildAngleLabelSvgArcPath(lvx, lvy, r, el.startAngleRad, el.sweepRad)}
+              fill="none"
+              stroke={drawColor}
+              strokeWidth={2.2}
+              strokeLinecap="round"
+            />
+          ))
+        ))}
+      {el.showHalo !== false && (
+        <rect
+          x={llx - bw / 2}
+          y={lly - bh / 2}
+          width={bw}
+          height={bh}
+          rx={5}
+          fill={isDarkBoard ? 'rgba(15, 23, 42, 0.86)' : 'rgba(255, 255, 255, 0.88)'}
+        />
+      )}
+      <text
+        x={llx}
+        y={lly}
+        textAnchor="middle"
+        dominantBaseline="central"
+        fontSize={el.fontSize}
+        fontWeight={700}
+        fill={drawColor}
+        className="font-mono-math select-none"
+      >
+        {visual.labelText}
+      </text>
     </svg>
   );
 }

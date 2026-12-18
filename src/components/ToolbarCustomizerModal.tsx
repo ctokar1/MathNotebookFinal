@@ -29,6 +29,24 @@ import {
 } from 'lucide-react';
 import { DesmosIcon } from './InkOverLogo';
 
+export function AngleMeasureIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
+      <path d="M20 19H5L16 5" />
+      <path d="M10.5 12A8 8 0 0 1 13 19" />
+      <circle cx="15" cy="14" r="1.4" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
 export type ToolbarLocation = 'left' | 'right' | 'top' | 'bottom' | 'middle';
 export type ToolbarSize = 'compact' | 'medium' | 'large';
 export type ToolbarTheme = 'auto' | 'dark' | 'frosted';
@@ -41,6 +59,7 @@ export type ToolbarToolId =
   | 'clear-ink'
   | 'clear-obj'
   | 'shapes'
+  | 'angle-label'
   | 'text'
   | 'laser'
   | 'insert'
@@ -81,6 +100,7 @@ export const ALL_TOOLBAR_TOOLS: ToolbarToolMeta[] = [
   { id: 'clear-ink', label: 'Clear Ink', description: 'Erase all handwritten ink on slide', icon: Trash2, category: 'Actions & Math' },
   { id: 'clear-obj', label: 'Clear Obj', description: 'Remove unlocked shapes & objects', icon: SquareX, category: 'Actions & Math' },
   { id: 'shapes', label: 'Shapes', description: 'Lines, arrows, triangles & axes', icon: Shapes, category: 'Core' },
+  { id: 'angle-label', label: 'Angle Measure', description: 'Click between two lines to label angle & arc', icon: AngleMeasureIcon, category: 'Core' },
   { id: 'text', label: 'Text', description: 'Rich text & math formula boxes', icon: Type, category: 'Core' },
   { id: 'laser', label: 'Laser', description: 'Fading presentation laser pointer', icon: CircleDot, category: 'Core' },
   { id: 'insert', label: 'Insert', description: '3D models, graphs, tables & media', icon: Box, category: 'Apps' },
@@ -111,6 +131,7 @@ export const DEFAULT_TOOLBAR_CONFIG: ToolbarConfig = {
     'clear-ink',
     'clear-obj',
     'shapes',
+    'angle-label',
     'text',
     'laser',
     'insert',
@@ -120,16 +141,34 @@ export const DEFAULT_TOOLBAR_CONFIG: ToolbarConfig = {
 };
 
 export const TOOLBAR_STORAGE_KEY = 'inkover_toolbar_config_v1';
+const TOOLBAR_MIGRATED_ANGLE_LABEL_KEY = 'inkover_migrated_angle_label_v1';
 
 export function loadSavedToolbarConfig(): ToolbarConfig {
   try {
     const raw = localStorage.getItem(TOOLBAR_STORAGE_KEY);
-    if (!raw) return DEFAULT_TOOLBAR_CONFIG;
+    if (!raw) {
+      localStorage.setItem(TOOLBAR_MIGRATED_ANGLE_LABEL_KEY, '1');
+      return DEFAULT_TOOLBAR_CONFIG;
+    }
     const parsed = JSON.parse(raw) as Partial<ToolbarConfig>;
     const validToolIds = new Set(ALL_TOOLBAR_TOOLS.map((t) => t.id));
-    const tools = Array.isArray(parsed.tools)
+    let tools = Array.isArray(parsed.tools)
       ? parsed.tools.filter((id): id is ToolbarToolId => validToolIds.has(id as ToolbarToolId))
-      : DEFAULT_TOOLBAR_CONFIG.tools;
+      : [...DEFAULT_TOOLBAR_CONFIG.tools];
+
+    tools = tools.length > 0 ? Array.from(new Set(tools)) : [...DEFAULT_TOOLBAR_CONFIG.tools];
+
+    if (!localStorage.getItem(TOOLBAR_MIGRATED_ANGLE_LABEL_KEY)) {
+      localStorage.setItem(TOOLBAR_MIGRATED_ANGLE_LABEL_KEY, '1');
+      if (!tools.includes('angle-label')) {
+        const shapesIdx = tools.indexOf('shapes');
+        if (shapesIdx >= 0) {
+          tools.splice(shapesIdx + 1, 0, 'angle-label');
+        } else {
+          tools.push('angle-label');
+        }
+      }
+    }
 
     return {
       location:
@@ -154,7 +193,7 @@ export function loadSavedToolbarConfig(): ToolbarConfig {
         typeof parsed.floatingWidthPx === 'number' && Number.isFinite(parsed.floatingWidthPx)
           ? Math.max(200, Math.min(1400, Math.round(parsed.floatingWidthPx)))
           : null,
-      tools: tools.length > 0 ? Array.from(new Set(tools)) : DEFAULT_TOOLBAR_CONFIG.tools,
+      tools,
     };
   } catch {
     return DEFAULT_TOOLBAR_CONFIG;

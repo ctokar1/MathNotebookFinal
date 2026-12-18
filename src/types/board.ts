@@ -5,7 +5,8 @@ export type ToolMode =
   | 'eraser'
   | 'shape'
   | 'text'
-  | 'laser';
+  | 'laser'
+  | 'angle-label';
 
 export type PenType = 'ballpoint' | 'calligraphy' | 'highlighter' | 'chalk';
 
@@ -133,6 +134,13 @@ export interface ShapeElement extends BaseElement {
   gridCols?: number;
   fractionNum?: number;
   fractionDen?: number;
+  vertices?: { x: number; y: number }[];
+  anglePoints?: [
+    { x: number; y: number },
+    { x: number; y: number },
+    { x: number; y: number },
+  ];
+  tailTip?: { x: number; y: number };
 }
 
 export interface TextElement extends BaseElement {
@@ -249,6 +257,40 @@ export interface WebFrameElement extends BaseElement {
   url: string;
 }
 
+export interface AngleRayRef {
+  sourceId: string;
+  segmentKey: string;
+  dirSign: 1 | -1;
+}
+
+export interface AngleLabelBinding {
+  ray1: AngleRayRef;
+  ray2: AngleRayRef;
+  allowReflex?: boolean;
+}
+
+export interface AngleLabelElement extends BaseElement {
+  kind: 'angle-label';
+  vx: number;
+  vy: number;
+  startAngleRad: number;
+  sweepRad: number;
+  measureDeg: number;
+  displayMode: 'measure' | 'variable';
+  variableText: string;
+  showDegreeSymbol: boolean;
+  precision: 'int' | 'tenth';
+  showArc: boolean;
+  arcRadius: number;
+  arcStyle: 'auto' | 'single' | 'double' | 'triple';
+  color: string;
+  fontSize: number;
+  showHalo?: boolean;
+  labelOffsetX?: number;
+  labelOffsetY?: number;
+  binding?: AngleLabelBinding;
+}
+
 export type BoardElement =
   | ShapeElement
   | TextElement
@@ -261,7 +303,8 @@ export type BoardElement =
   | SortingGameElement
   | RevealCardElement
   | ImageElement
-  | WebFrameElement;
+  | WebFrameElement
+  | AngleLabelElement;
 
 export interface CurtainState {
   enabled: boolean;
